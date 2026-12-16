@@ -170,6 +170,7 @@ const db={
   gudangMassal:(ids,lokasi)=>http('/rest/v1/rpc/set_barang_gudang',{method:'POST',body:{p_ids:ids,p_lokasi:lokasi}}),
   aktifMassal:(ids,aktif)=>http('/rest/v1/rpc/set_barang_aktif',{method:'POST',body:{p_ids:ids,p_aktif:aktif}}),
   trx:p=>http('/rest/v1/rpc/simpan_transaksi',{method:'POST',body:{p}}),
+  sesuai:p=>http('/rest/v1/rpc/penyesuaikan_stok',{method:'POST',body:{p_tanggal:p.tanggal,p_waktu:p.waktu,p_alasan:p.alasan,p_arah:p.arah}}),
   opdiv:p=>http('/rest/v1/rpc/simpan_opname_divisi',{method:'POST',body:{p}}),
   batalOpdiv:(id,alasan)=>http('/rest/v1/rpc/batal_opname_divisi',{method:'POST',body:{p_id:id,p_alasan:alasan}}),
   divbar:row=>http('/rest/v1/divisi_barang?on_conflict=divisi_id,barang_id',{method:'POST',body:row,headers:{Prefer:'resolution=merge-duplicates,return=minimal'}}),
@@ -266,6 +267,13 @@ const demo={
       for(const i of lamaT.items){const k=i.barang_id+'|'+i.lokasi,s=stok(i.barang_id,i.lokasi,d);
         if(s<0&&s<pre[k]&&!(p.lewati_stok&&p.tanggal<today()))throw new Error(`Edit ditolak: stok ${B2(d,i.barang_id).nama} di ${i.lokasi} akan menjadi minus`)}}
     store.set('wms_demo_v5',d);
+  },
+  async sesuai(p){
+    const d=await this.load();if(!p.alasan?.trim())throw new Error('Alasan penyesuaian wajib diisi');
+    const rows=selisihOpname(d,p.tanggal,p.waktu,p.arah);if(!rows.length)return 'Tidak ada selisih yang perlu disesuaikan';
+    const aw='PS-'+p.tanggal.replaceAll('-','/')+'-',t={id:uid(),nomor:aw+String(d.trx.filter(x=>x.nomor?.startsWith(aw)).length+1).padStart(3,'0'),jenis:'penyesuaian',tanggal:p.tanggal,waktu:p.waktu,catatan:p.alasan.trim(),batal:false,dibuat:new Date().toISOString(),
+      items:rows.map(({b,i,o})=>({barang_id:b.id,lokasi:i.lokasi,qty:Math.abs(i.delta),satuan:b.satuan_dasar,isi:1,delta:i.delta,rincian:`Opname ${o.nomor}: fisik ${i.qty} ${b.satuan_dasar}, stok sistem ${r3(i.qty-i.delta)} ${b.satuan_dasar}`}))};
+    d.trx.push(t);store.set('wms_demo_v5',d);return t.nomor+' ('+rows.length+' barang)';
   },
   async batal(id,alasan){
     const d=await this.load(),t=d.trx.find(x=>x.id===id);t.batal=true;t.alasan_batal=alasan;
@@ -840,7 +848,13 @@ function halOpname(m){
     ${opn.items.map((r,n)=>{const b=B(r.barang_id);return `<div class="baris" data-n="${n}"><div class="top"><b>${esc(b.nama)} <span class="mut">${esc(b.kode)} · ${r.lokasi}</span></b><button class="x" data-del="${n}" aria-label="Hapus baris">✕</button></div>
       <div class="grid g2"><label>Jumlah fisik<input data-hit type="number" min="0" step="any" inputmode="decimal" value="${esc(r.hitung[r.sat]??'')}"></label><label>Satuan<select data-sat>${opt([b.satuan_dasar,...b.satuan.map(x=>x.nama)],r.sat)}</select></label></div></div>`}).join('')||'<p class="mut" style="text-align:center;padding:20px 0">Belum ada barang. Cari, atau klik "Muat semua barang".</p>'}
     <p class="mut">Baris yang dikosongkan tidak ikut disimpan. Isi 0 jika barang habis.</p>
-    <div class="row"><button class="p" id="tinjau">🔎 Selesai hitung, tinjau</button><button class="x" id="buang">Buang draf</button></div></div>`;
+    <div class="row"><button class="p" id="tinjau">🔎 Selesai hitung, tinjau</button><button class="x" id="buang">Buang draf</button></div></div>
+  <div class="card"><h3>🔧 Penyesuaian stok</h3>
+    <p class="sub">Menyambungkan kartu stok ke hasil opname yang sudah tersimpan. Dibuat satu transaksi berlabel "Penyesuaian Stok" berisi selisih tiap barang. Catatan masuk/keluar tidak diubah, dan penyesuaian bisa dibatalkan di Riwayat Transaksi. Lakukan setelah semua barang masuk/keluar pada tanggal itu selesai diinput.</p>
+    <div class="grid"><label>Tanggal opname<input type="date" id="psTgl" value="${esc(ps.tanggal||opn.tanggal)}"></label><label>Waktu opname<select id="psWkt">${opt([['Closing','Closing'],['Pagi','Pagi']],ps.waktu)}</select></label>
+    <label>Yang disesuaikan<select id="psArah">${opt([['semua','Semua selisih'],['minus','Hanya minus'],['plus','Hanya plus']],ps.arah)}</select></label>
+    <label>Alasan (wajib)<input id="psAlasan" value="${esc(ps.alasan)}" placeholder="mis. catatan masuk/keluar belum lengkap"></label></div>
+    <div class="row"><button id="psLihat">🔎 Lihat selisih &amp; buat penyesuaian</button></div></div>`;
   const saring=()=>{let tampil=0;
     $$('.baris').forEach((el,n)=>{const r=opn.items[n],b=B(r.barang_id);
       const ok=lolos(b,{...FKOSONG,q:fOpn.q,jenis:fOpn.jenis})&&(!fOpn.gudang||r.lokasi===fOpn.gudang)&&(!fOpn.isi||(fOpn.isi==='sudah')===terisi(r));
@@ -858,6 +872,19 @@ function halOpname(m){
     inp.oninput=()=>{r.hitung={[r.sat]:inp.value};r.diisi=new Date().toISOString();simpanDraf();$('#jml').textContent=`${opn.items.filter(terisi).length} dari ${opn.items.length} sudah dihitung`};
     sat.onchange=()=>{r.sat=sat.value;r.hitung={[r.sat]:inp.value};simpanDraf()}});
   $$('[data-del]').forEach(b=>b.onclick=()=>{opn.items.splice(+b.dataset.del,1);simpanDraf();render()});
+  const psAmbil=()=>{ps={tanggal:$('#psTgl').value,waktu:$('#psWkt').value,arah:$('#psArah').value,alasan:$('#psAlasan').value}};
+  ['#psTgl','#psWkt','#psArah','#psAlasan'].forEach(k=>$(k).oninput=psAmbil);
+  $('#psLihat').onclick=async()=>{
+    psAmbil();if(!ps.tanggal)return toast('Isi tanggal opname',true);if(!ps.alasan.trim())return toast('Alasan penyesuaian wajib diisi',true);
+    try{D=await api().load()}catch(x){return toast(x.message,true)}
+    const rows=selisihOpname(D,ps.tanggal,ps.waktu,ps.arah);
+    if(!rows.length)return toast('Tidak ada selisih yang perlu disesuaikan pada opname tanggal itu',true);
+    const o=popup('Penyesuaian stok · '+ps.tanggal+' '+ps.waktu,`<p class="sub">${rows.length} barang akan disesuaikan. Alasan: <b>${esc(ps.alasan.trim())}</b></p>
+      ${tabelU(['Barang','Gudang','Sistem','Fisik','Penyesuaian'],rows.map(({b,i})=>`<tr class="${i.delta<0?'minus':'plus'}"><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td><td>${i.lokasi.replace('Gudang ','')}</td><td class="num">${fmt(r3(i.qty-i.delta))}</td><td class="num">${fmt(i.qty)} ${esc(b.satuan_dasar)}</td><td class="num">${i.delta>0?'+':''}${fmt(i.delta)}</td></tr>`))}
+      <p class="mut">Setelah dibuat, selisih opname ini berstatus "Disesuaikan" dan tidak dihitung ke akurasi.</p>`,
+      '<button type="button" class="p" id="psOk">Buat penyesuaian</button>');
+    o.querySelector('#psOk').onclick=()=>aksi(()=>api().sesuai(ps),'Penyesuaian stok dibuat',()=>$$('.ovl').forEach(x=>x.remove()));
+  };
   $('#buang').onclick=()=>{if(confirm('Buang draf opname ini? Semua hitungan yang belum disimpan hilang.')){store.del(kunciOpn());render()}};
   $('#tinjau').onclick=async()=>{
     if(!opn.tanggal||opn.tanggal>today())return toast('Periksa tanggal opname',true);
@@ -898,6 +925,14 @@ function nilai(rows){
 }
 const persen=v=>v===null?'-':v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%';
 const barisOpn=t=>t.items.map(i=>({t,i}));
+/* Selisih opname yang masih tersisa (sesudah penyesuaian sebelumnya) pada tanggal & waktu tertentu */
+function selisihOpname(d,tanggal,waktu,arah='semua'){
+  const m=new Map();
+  [...d.trx].filter(t=>!t.batal&&t.jenis==='opname'&&t.tanggal===tanggal&&(t.waktu||'Closing')===waktu).sort((a,b)=>String(a.dibuat).localeCompare(String(b.dibuat)))
+    .forEach(o=>o.items.forEach(i=>m.set(i.barang_id+'|'+i.lokasi,{o,i,b:B2(d,i.barang_id)})));
+  return [...m.values()].filter(x=>x.i.delta&&(arah==='semua'||(arah==='minus'?x.i.delta<0:x.i.delta>0))).sort((a,b)=>a.i.delta-b.i.delta);
+}
+let ps={tanggal:'',waktu:'Closing',arah:'semua',alasan:''};
 let kpiBulan='';
 function halKpi(m){
   const target=store.get('wms_target')??95;
