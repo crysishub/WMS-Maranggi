@@ -1039,12 +1039,12 @@ function riwayat(m){
 const BLN=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
 const BLN_PJG=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 const NAMA_USAHA='Sate Maranggi Pa Nur & Kopi Jaya';
-const TIPE_LAP=[['bulanan','Laporan Bulanan (paket lengkap)'],['pakai','Pemakaian per divisi (barang keluar)'],['supplier','Barang masuk dari supplier'],['produksi','Hasil produksi (Production House)'],['retail','Barang masuk retail'],['divisi','Opname & pemakaian per divisi'],['semua','Semua pergerakan barang'],['stok','Stok saat ini'],['opname','Hasil opname & KPI'],['form','Form pengambilan barang (kosong, untuk dicetak)'],['formterima','Form penerimaan barang (kosong, A6 — 4 per lembar A4)']];
+const TIPE_LAP=[['bulanan','Laporan Bulanan (paket lengkap)'],['pakai','Laporan Pengeluaran Barang (barang keluar)'],['supplier','Barang masuk dari supplier'],['produksi','Hasil produksi (Production House)'],['retail','Barang masuk retail'],['divisi','Opname & pemakaian per divisi'],['semua','Semua pergerakan barang'],['stok','Stok saat ini'],['opname','Hasil opname & KPI'],['form','Form pengambilan barang (kosong, untuk dicetak)'],['formterima','Form penerimaan barang (kosong, A6 — 4 per lembar A4)']];
 const tglId=d=>{const[y,m,t]=d.split('-');return `${t} ${BLN[+m-1]} ${y}`};
 const geser=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
 const akhirBulan=b=>{const[y,m]=b.split('-').map(Number);return b+'-'+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0')};
 const statusOpn=i=>!i.delta?(i.sesuai?'Disesuaikan':'Cocok'):i.putih?'Diputihkan':i.delta<0?'Minus':'Plus';
-let lap={tipe:'bulanan',dari:today().slice(0,8)+'01',sampai:today(),bulan:today().slice(0,7),divisi:'',sumber:'',jb:'',gudang:'',barang:'',kondisi:'',n:10,frmJenis:'',frmBaris:25,frmBarisRt:10,trmAsal:'',trmBaris:10,grafik:true,tabelTgl:true,rekap:true,rinci:false,pembuat:store.get('wms_pembuat')||'',nomor:''};
+let lap={tipe:'bulanan',dari:today().slice(0,8)+'01',sampai:today(),bulan:today().slice(0,7),divisi:'',sumber:'',jb:'',gudang:'',barang:'',kondisi:'',n:10,frmJenis:'',frmBaris:25,frmBarisRt:10,trmAsal:'',trmBaris:10,grafik:true,tren:true,sat:'campur',tabelTgl:true,rekap:true,rinci:false,pembuat:store.get('wms_pembuat')||'',nomor:''};
 const periodeLap=L=>L.tipe==='bulanan'?{dari:L.bulan+'-01',sampai:akhirBulan(L.bulan)}:{dari:L.dari,sampai:L.sampai};
 const periodeTeks=L=>{if(L.tipe==='stok')return 'Posisi stok per '+tglId(today());if(L.tipe==='bulanan')return BLN_PJG[+L.bulan.slice(5)-1]+' '+L.bulan.slice(0,4);const p=periodeLap(L);return p.dari===p.sampai?tglId(p.dari):tglId(p.dari)+' – '+tglId(p.sampai)};
 const bulanNomor=L=>(L.tipe==='stok'?today():periodeLap(L).sampai).slice(0,7);
@@ -1105,7 +1105,7 @@ function lapTren(L,jenisP,rowsP){
   const top=topBarang(rowsP,L.n),p=periodeLap(L),mode=bucketMode(p.dari,p.sampai),lb=bucketList(p.dari,p.sampai,mode),lawan=jenisP==='keluar'?'masuk':'keluar',nmJ={keluar:'Keluar',masuk:'Masuk'};
   let h=`<p class="mut">Dipilih dari barang yang paling sering ${jenisP==='keluar'?'keluar':'masuk'} sesuai filter, ditampilkan berurutan menurut SKU. Tren per ${mode}.${top.length<L.n?` Hanya ${top.length} barang yang bergerak pada periode ini.`:''}</p>`;
   h+=lapT([['No','c'],['SKU'],['Barang'],['Frekuensi (kali)','r'],['Total '+jenisP,'r'],['Stok saat ini','r']],top.map((v,n)=>[n+1,v.b.kode,v.b.nama,fmt(v.kali),pecah(v.b,v.tot),pecah(v.b,stok(v.b.id))]));
-  if(L.grafik&&top.length){
+  if(L.tren&&top.length){
     const seri=(bid,jn,pr)=>{const m=new Map(lb.map(k=>[k,0]));D.trx.forEach(t=>{if(t.batal||t.jenis!==jn||t.tanggal<p.dari||t.tanggal>p.sampai)return;
       if(pr&&((L.divisi&&t.divisi_id!==L.divisi)||(L.sumber&&t.sumber_id!==L.sumber)))return;
       t.items.forEach(i=>{if(i.barang_id!==bid||(pr&&L.gudang&&i.lokasi!==L.gudang))return;const k=bucketKey(t.tanggal,mode);m.set(k,r3((m.get(k)||0)+Math.abs(i.delta)))})});return lb.map(k=>m.get(k))};
@@ -1118,16 +1118,17 @@ function lapTren(L,jenisP,rowsP){
 const HARI3=['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
 function unitMat(b,mx){const u=[{n:b.satuan_dasar,isi:1},...b.satuan.map(x=>({n:x.nama,isi:x.isi}))].sort((a,c)=>c.isi-a.isi);return u.find(x=>mx>=x.isi)||u[u.length-1]}
 function lapMatriks(rows,items,p){
+  const mode=lap.sat||'campur',campur=mode==='campur',fm=(b,u,x)=>campur?pecah(b,x):fmt(r3(x/u.isi));
   const m=new Map();rows.forEach(({t,i,b})=>{let v=m.get(b.id);if(!v)m.set(b.id,v=new Map());v.set(t.tanggal,r3((v.get(t.tanggal)||0)+Math.abs(i.delta)))});
-  const info=items.filter(b=>m.has(b.id)).map(b=>{const v=m.get(b.id),u=unitMat(b,Math.max(...v.values()));return {b,v,u,tot:r3([...v.values()].reduce((a,c)=>a+c,0))}});
+  const info=items.filter(b=>m.has(b.id)).map(b=>{const v=m.get(b.id),u=mode==='terkecil'?{n:b.satuan_dasar,isi:1}:unitMat(b,Math.max(...v.values()));return {b,v,u,tot:r3([...v.values()].reduce((a,c)=>a+c,0))}});
   if(!info.length)return '<p class="kos">Tidak ada data pada periode / filter ini.</p>';
   const blk=[];for(let d=p.dari;d<=p.sampai;d=geser(d,1)){const k=d.slice(0,7);if(!blk.length||blk[blk.length-1].k!==k)blk.push({k,hs:[]});blk[blk.length-1].hs.push(d)}
   const wk=d=>{const w=new Date(d+'T00:00:00Z').getUTCDay();return w===0||w===6?' wk':''},hr=d=>HARI3[new Date(d+'T00:00:00Z').getUTCDay()];
-  let h=`<p class="mut">Jumlah per tanggal (satuan sesuai kolom Sat.). Kolom berwarna = Sabtu/Minggu. Sel kosong = tidak ada transaksi.</p>`;
+  let h=`<p class="mut">Jumlah per tanggal (${campur?'ditulis satuan besar + sisa, mis. 1 dus 1 btl':'satuan sesuai kolom Sat.'}). Kolom berwarna = Sabtu/Minggu. Sel kosong = tidak ada transaksi.</p>`;
   blk.forEach(({k,hs})=>{
-    h+=(blk.length>1?lapSub(BLN_PJG[+k.slice(5)-1]+' '+k.slice(0,4)):'')+`<table class="lt mx"><thead><tr><th>Barang</th><th class="c">Sat.</th>${hs.map(d=>`<th class="c${wk(d)}">${hr(d)}<br>${d.slice(8)}</th>`).join('')}<th class="r">Total${blk.length>1?' bulan':''}</th></tr></thead><tbody>${
-      info.map(({b,v,u})=>{const sub=r3(hs.reduce((a,d)=>a+(v.get(d)||0),0));return `<tr><td>${esc(b.nama)}</td><td class="c">${esc(u.n)}</td>${hs.map(d=>`<td class="c${wk(d)}">${v.get(d)?fmt(r3(v.get(d)/u.isi)):''}</td>`).join('')}<td class="r"><b>${sub?fmt(r3(sub/u.isi)):'-'}</b></td></tr>`}).join('')}</tbody></table>`});
-  if(blk.length>1)h+=lapSub('Total seluruh periode')+lapT([['Barang'],['Total','r']],info.map(x=>[x.b.nama,fmt(r3(x.tot/x.u.isi))+' '+x.u.n]));
+    h+=(blk.length>1?lapSub(BLN_PJG[+k.slice(5)-1]+' '+k.slice(0,4)):'')+`<table class="lt mx"><thead><tr><th>Barang</th>${campur?'':'<th class="c">Sat.</th>'}${hs.map(d=>`<th class="c${wk(d)}">${hr(d)}<br>${d.slice(8)}</th>`).join('')}<th class="r">Total${blk.length>1?' bulan':''}</th></tr></thead><tbody>${
+      info.map(({b,v,u})=>{const sub=r3(hs.reduce((a,d)=>a+(v.get(d)||0),0));return `<tr><td>${esc(b.nama)}</td>${campur?'':`<td class="c">${esc(u.n)}</td>`}${hs.map(d=>`<td class="c${wk(d)}">${v.get(d)?fm(b,u,v.get(d)):''}</td>`).join('')}<td class="r"><b>${sub?fm(b,u,sub):'-'}</b></td></tr>`}).join('')}</tbody></table>`});
+  if(blk.length>1)h+=lapSub('Total seluruh periode')+lapT([['Barang'],['Total','r']],info.map(x=>[x.b.nama,fm(x.b,x.u,x.tot)+(campur?'':' '+x.u.n)]));
   return h;
 }
 function lapRincian(rows,semua){
@@ -1193,20 +1194,20 @@ function susun(L){
   let judulLap,isi='',csvR=null;
   if(L.tipe==='pakai'||L.tipe==='supplier'||L.tipe==='produksi'){
     const pk=L.tipe==='pakai',ph=L.tipe==='produksi',rt=L.tipe==='retail',jn=pk?'keluar':'masuk',rows=lapBaris(L,[jn]),kunci=pk?t=>nm('divisi',t.divisi_id):t=>nm('sumber',t.sumber_id),lab=pk?'Divisi':ph?'Unit Production House':rt?'Supplier retail':'Supplier';
-    judulLap=pk?'Laporan Pemakaian Barang per Divisi':ph?'Laporan Hasil Produksi (Production House)':rt?'Laporan Barang Masuk Retail':'Laporan Barang Masuk dari Supplier';
+    judulLap=pk?'Laporan Pengeluaran Barang':ph?'Laporan Hasil Produksi (Production House)':rt?'Laporan Barang Masuk Retail':'Laporan Barang Masuk dari Supplier';
     const semuaItem=[...new Map(rows.map(x=>[x.b.id,x.b])).values()].sort(urutKode),top=topBarang(rows,L.n).map(v=>v.b);
     isi=sec('Ringkasan',lapTiles([['Transaksi',fmt(jmlTrx(rows))],['Baris barang',fmt(rows.length)],['Jenis barang',fmt(semuaItem.length)],[lab,fmt(new Set(rows.map(x=>kunci(x.t))).size)]]))
-      +sec(pk?'Pemakaian per divisi':ph?'Produksi per unit PH':rt?'Penerimaan per supplier retail':'Penerimaan per supplier',lapKelompok(rows,kunci,lab,L,lab))
-      +sec(pk?`${L.n} barang paling sering keluar`:`${L.n} barang paling sering ${ph?'diproduksi':'masuk'}`,lapTren(L,jn,rows))
+      +sec(pk?'Pengeluaran per divisi':ph?'Produksi per unit PH':rt?'Penerimaan per supplier retail':'Penerimaan per supplier',lapKelompok(rows,kunci,lab,L,lab))
       +(L.tabelTgl?sec(pk?`Jumlah keluar per tanggal (${top.length} barang teratas)`:`Jumlah ${ph?'produksi':'masuk'} per tanggal (semua barang, ${semuaItem.length} item)`,lapMatriks(rows,pk?top:semuaItem,p)):'')
+      +sec(pk?`${L.n} barang paling sering keluar`:`${L.n} barang paling sering ${ph?'diproduksi':'masuk'}`,lapTren(L,jn,rows))
       +(L.rinci?sec('Rincian transaksi',lapRincian(rows,false)):'');
     csvR=[KOLOM_CSV,...rows.map(barisCsv)];
   }else if(L.tipe==='semua'){
     const rows=lapBaris(L,JT.semua),jt=['masuk','keluar','pindah','opname','penyesuaian'].map(j=>[NAMA[j],jmlTrx(rows.filter(x=>x.t.jenis===j))]);
     judulLap='Laporan Pergerakan Barang';
     isi=sec('Ringkasan',lapTiles(jt.map(([n,v])=>['Transaksi '+n.toLowerCase(),fmt(v)]))+(L.grafik?lapSub('Jumlah transaksi per jenis')+lapHbar(jt):''))
-      +sec(`${L.n} barang paling sering keluar`,lapTren(L,'keluar',rows.filter(x=>x.t.jenis==='keluar')))
       +(L.tabelTgl?sec('Jumlah keluar per tanggal ('+Math.min(L.n,new Set(rows.filter(x=>x.t.jenis==='keluar').map(x=>x.b.id)).size)+' barang teratas)',lapMatriks(rows.filter(x=>x.t.jenis==='keluar'),topBarang(rows.filter(x=>x.t.jenis==='keluar'),L.n).map(v=>v.b),p)):'')
+      +sec(`${L.n} barang paling sering keluar`,lapTren(L,'keluar',rows.filter(x=>x.t.jenis==='keluar')))
       +(L.rinci?sec('Rincian pergerakan',lapRincian(rows,true)):'');
     csvR=[KOLOM_CSV,...rows.map(barisCsv)];
   }else if(L.tipe==='stok'){
@@ -1226,12 +1227,13 @@ function susun(L){
     judulLap='Laporan Bulanan Gudang — '+periodeTeks(L);
     const jt=['masuk','keluar','pindah','opname','penyesuaian'].map(j=>[NAMA[j],jmlTrx(all.filter(x=>x.t.jenis===j))]);
     isi=sec('Ringkasan & KPI',lapTiles([...jt.map(([n,v])=>['Transaksi '+n.toLowerCase(),fmt(v)]),['Baris barang',fmt(all.length)],['Akurasi stok',persen(ak.akurasi),ak.akurasi===null?'Belum ada opname bulanan':'Target '+target+'% · '+(ak.akurasi>=target?'tercapai':'belum tercapai')]])+(L.grafik?lapSub('Jumlah transaksi per jenis')+lapHbar(jt):''))
-      +sec('Pemakaian per divisi',lapKelompok(ke,t=>nm('divisi',t.divisi_id),'Divisi',L,'Divisi'))
+      +sec('Pengeluaran per divisi',lapKelompok(ke,t=>nm('divisi',t.divisi_id),'Divisi',L,'Divisi'))
       +sec('Barang masuk dari supplier',lapKelompok(maS,t=>nm('sumber',t.sumber_id),'Supplier',L,'Supplier'))
       +sec('Hasil produksi (Production House)',lapKelompok(maP,t=>nm('sumber',t.sumber_id),'Unit Production House',L,'Unit PH'))
       +sec('Barang masuk retail',lapKelompok(maR,t=>nm('sumber',t.sumber_id),'Supplier retail',L,'Supplier retail'))
+      +(L.tabelTgl?sec(`Jumlah keluar per tanggal (${Math.min(L.n,new Set(ke.map(x=>x.b.id)).size)} barang teratas)`,lapMatriks(ke,topBarang(ke,L.n).map(v=>v.b),p)):'')
       +sec(`${L.n} barang paling sering keluar`,lapTren(L,'keluar',ke))
-      +(L.tabelTgl?sec(`Jumlah keluar per tanggal (${Math.min(L.n,new Set(ke.map(x=>x.b.id)).size)} barang teratas)`,lapMatriks(ke,topBarang(ke,L.n).map(v=>v.b),p))+sec('Barang masuk dari supplier per tanggal (semua barang)',lapMatriks(maS,[...new Map(maS.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p))+sec('Hasil produksi per tanggal (semua barang)',lapMatriks(maP,[...new Map(maP.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p))+sec('Barang masuk retail per tanggal (semua barang)',lapMatriks(maR,[...new Map(maR.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p)):'')
+      +(L.tabelTgl?sec('Barang masuk dari supplier per tanggal (semua barang)',lapMatriks(maS,[...new Map(maS.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p))+sec('Hasil produksi per tanggal (semua barang)',lapMatriks(maP,[...new Map(maP.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p))+sec('Barang masuk retail per tanggal (semua barang)',lapMatriks(maR,[...new Map(maR.map(x=>[x.b.id,x.b])).values()].sort(urutKode),p)):'')
       +sec('Hasil opname & selisih',lapOpname(p))
       +(L.rinci?sec('Lampiran: rincian transaksi',lapRincian(all,true)):'');
     csvR=[KOLOM_CSV,...all.map(barisCsv)];
@@ -1265,10 +1267,11 @@ function laporan(m){
     ${T==='form'?sel('frmJenis','Jenis form',JENIS,'Semua jenis (satu lembar per jenis)')+sel('divisi','Divisi (kosongkan bila satu lembar dipakai banyak divisi)',D.divisi.filter(x=>x.aktif).map(x=>[x.id,x.nama]),'Kosong (kolom Divisi diisi tangan)')+`<label>Jumlah baris per lembar (5–30)<input type="number" data-l="frmBaris" min="5" max="30" step="1" value="${L.frmBaris}"></label><label>Baris form Retail (2 form per lembar, 5–11)<input type="number" data-l="frmBarisRt" min="5" max="11" step="1" value="${L.frmBarisRt}"></label>`:''}
     ${T==='formterima'?sel('trmAsal','Susunan lembar A4',[['Supplier','4 form Supplier'],['PH','4 form Produksi'],['Retail','4 form Retail']],'Campuran: 2 Supplier + 1 Produksi + 1 Retail')+`<label>Jumlah baris per form (5–12)<input type="number" data-l="trmBaris" min="5" max="12" step="1" value="${L.trmBaris}"></label>`:''}
     ${T==='stok'?sel('kondisi','Kondisi stok',[['ada','Ada stok'],['kosong','Stok kosong'],['menipis','Menipis']],'Semua kondisi'):''}
+    ${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?sel('sat','Tampilan satuan (tabel per tanggal)',[['campur','Campuran (mis. 1 dus 1 btl)'],['terkecil','Satuan terkecil (mis. 13 btl)'],['auto','Satu satuan, desimal (mis. 1,083 dus)']]):''}
     ${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?`<label>Jumlah barang pada tren (min. 10)<input type="number" data-l="n" min="10" max="50" step="1" value="${L.n}"></label>`:''}
   </div>
   ${rentang?`<div class="row">${[['hari','Hari ini'],['minggu','Minggu ini'],['bulan','Bulan ini'],['mgl','Minggu lalu'],['lalu','Bulan lalu']].map(([k,l])=>`<button data-q="${k}">${l}</button>`).join('')}</div>`:''}
-  <div class="row">${ada(['pakai','supplier','produksi','retail','semua','stok','bulanan'])?cb('grafik','Sertakan grafik & tren'):''}${ada(['pakai','supplier','produksi','retail','bulanan'])?cb('rekap','Sertakan rekap per divisi / supplier × barang'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('tabelTgl','Sertakan tabel jumlah per tanggal'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('rinci','Sertakan rincian transaksi'):''}</div>
+  <div class="row">${ada(['pakai','supplier','produksi','retail','semua','stok','bulanan'])?cb('grafik','Sertakan grafik'):''}${ada(['pakai','supplier','produksi','retail','bulanan'])?cb('rekap','Sertakan rekap per divisi / supplier × barang'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('tren','Sertakan tren per barang'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('tabelTgl','Sertakan tabel jumlah per tanggal'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('rinci','Sertakan rincian transaksi'):''}</div>
   <div class="grid" style="margin-top:10px;${T==='form'||T==='formterima'?'display:none':''}"><label>Dibuat oleh (nama pembuat)<input id="pembuat" value="${esc(L.pembuat)}" placeholder="Tulis nama Anda"></label><label>Nomor laporan<input id="nomor" value="${esc(L.nomor)}" placeholder="${esc(saranNomor(L))}"></label></div>
   <div class="row"><button class="g" id="pdf">📄 Unduh PDF</button><button id="csvLap" ${T==='form'||T==='formterima'?'style="display:none"':''}>Unduh CSV (data)</button></div>
   <p class="mut">Di jendela cetak Chrome: Tujuan <b>Simpan sebagai PDF</b>, matikan <b>Header dan footer</b>, aktifkan <b>Grafik latar belakang</b>. Nomor halaman sudah dibuat otomatis. Nomor laporan berikutnya tersimpan di browser ini.</p></div>
