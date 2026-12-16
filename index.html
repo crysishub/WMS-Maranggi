@@ -1091,13 +1091,13 @@ const lapT=(head,rows)=>`<table class="lt"><thead><tr>${head.map(([h,a])=>`<th c
 const lapTiles=l=>`<div class="tiles">${l.map(([a,b,c])=>`<div class="tile"><span>${esc(a)}</span><b>${esc(b)}</b>${c?`<small>${esc(c)}</small>`:''}</div>`).join('')}</div>`;
 const lapHbar=(list,suf='')=>list.length?`<div class="hb">${list.map(([n,v])=>`<div class="hbr"><span class="hl">${esc(n)}</span><span class="ht"><i style="width:${Math.max(v/Math.max(1,...list.map(x=>x[1]))*100,.8)}%"></i></span><b>${fmt(v)}${suf}</b></div>`).join('')}</div>`:'<p class="kos">Tidak ada data.</p>';
 const lapSub=t=>`<p class="sub2">${esc(t)}</p>`;
-function lapKelompok(rows,kunci,label,L,satu){
-  const k=kelompok(rows,kunci);
-  let h=L.grafik?lapSub('Jumlah baris barang per '+satu.toLowerCase())+lapHbar(k.map(v=>[v.g,v.baris])):'';
-  h+=lapSub('Ringkasan per '+satu.toLowerCase())+lapT([[label],['Transaksi','r'],['Baris barang','r'],['Jenis barang','r']],k.map(v=>[v.g,fmt(v.ts.size),fmt(v.baris),fmt(v.bs.size)]));
-  if(L.rekap){
+function lapKelompok(rows,kunci,label,L,satu,bagian){ /* bagian: 'grafik' | 'ringkasan' | 'rekap'; kosong = semuanya */
+  const k=kelompok(rows,kunci),semua=!bagian;
+  let h=(semua||bagian==='grafik')&&L.grafik?(semua?lapSub('Jumlah baris barang per '+satu.toLowerCase()):'')+lapHbar(k.map(v=>[v.g,v.baris])):'';
+  if(semua||bagian==='ringkasan')h+=(semua?lapSub('Ringkasan per '+satu.toLowerCase()):'')+lapT([[label],['Transaksi','r'],['Baris barang','r'],['Jenis barang','r']],k.map(v=>[v.g,fmt(v.ts.size),fmt(v.baris),fmt(v.bs.size)]));
+  if((semua||bagian==='rekap')&&L.rekap){
     const o=new Map();rows.forEach(({t,i,b})=>{const g=kunci(t),key=g+'|'+b.id,v=o.get(key)||{g,b,n:0,ts:new Set()};v.n=r3(v.n+Math.abs(i.delta));v.ts.add(t.id);o.set(key,v)});
-    h+=lapSub(label+' × barang (rekap total)')+lapT([[label],['Kode'],['Barang'],['Kali','r'],['Total','r']],[...o.values()].sort((a,c)=>a.g.localeCompare(c.g)||urutKode(a.b,c.b)).map(v=>[v.g,v.b.kode,v.b.nama,fmt(v.ts.size),pecah(v.b,v.n)]));
+    h+=(semua?lapSub(label+' × barang (rekap total)'):'')+lapT([[label],['Kode'],['Barang'],['Kali','r'],['Total','r']],[...o.values()].sort((a,c)=>a.g.localeCompare(c.g)||urutKode(a.b,c.b)).map(v=>[v.g,v.b.kode,v.b.nama,fmt(v.ts.size),pecah(v.b,v.n)]));
   }
   return h;
 }
@@ -1197,9 +1197,11 @@ function susun(L){
     judulLap=pk?'Laporan Pengeluaran Barang':ph?'Laporan Hasil Produksi (Production House)':rt?'Laporan Barang Masuk Retail':'Laporan Barang Masuk dari Supplier';
     const semuaItem=[...new Map(rows.map(x=>[x.b.id,x.b])).values()].sort(urutKode),top=topBarang(rows,L.n).map(v=>v.b);
     isi=sec('Ringkasan',lapTiles([['Transaksi',fmt(jmlTrx(rows))],['Baris barang',fmt(rows.length)],['Jenis barang',fmt(semuaItem.length)],[lab,fmt(new Set(rows.map(x=>kunci(x.t))).size)]]))
-      +sec(pk?'Pengeluaran per divisi':ph?'Produksi per unit PH':rt?'Penerimaan per supplier retail':'Penerimaan per supplier',lapKelompok(rows,kunci,lab,L,lab))
-      +(L.tabelTgl?sec(pk?`Jumlah keluar per tanggal (${top.length} barang teratas)`:`Jumlah ${ph?'produksi':'masuk'} per tanggal (semua barang, ${semuaItem.length} item)`,lapMatriks(rows,pk?top:semuaItem,p)):'')
+      +(L.grafik?sec('Grafik jumlah baris barang per '+lab.toLowerCase(),lapKelompok(rows,kunci,lab,L,lab,'grafik')):'')
+      +sec(pk?'Ringkasan per divisi':ph?'Ringkasan produksi per unit PH':rt?'Ringkasan penerimaan per supplier retail':'Ringkasan penerimaan per supplier',lapKelompok(rows,kunci,lab,L,lab,'ringkasan'))
       +sec(pk?`${L.n} barang paling sering keluar`:`${L.n} barang paling sering ${ph?'diproduksi':'masuk'}`,lapTren(L,jn,rows))
+      +(L.tabelTgl?sec(pk?`Jumlah keluar per tanggal (${top.length} barang teratas)`:`Jumlah ${ph?'produksi':'masuk'} per tanggal (semua barang, ${semuaItem.length} item)`,lapMatriks(rows,pk?top:semuaItem,p)):'')
+      +(L.rekap?sec('Rekap '+lab.toLowerCase()+' × barang',lapKelompok(rows,kunci,lab,L,lab,'rekap')):'')
       +(L.rinci?sec('Rincian transaksi',lapRincian(rows,false)):'');
     csvR=[KOLOM_CSV,...rows.map(barisCsv)];
   }else if(L.tipe==='semua'){
