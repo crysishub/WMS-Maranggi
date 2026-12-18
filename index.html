@@ -990,12 +990,27 @@ function detailTrx(id,sorot){
   o.querySelector('#dBatal')&&(o.querySelector('#dBatal').onclick=()=>popupBatal(t));
 }
 const klikTrx=()=>$$('tr[data-t]').forEach(r=>r.onclick=e=>{if(e.target.closest('button,a'))return;detailTrx(r.dataset.t,r.dataset.b)});
+function kombi(lb,vm,vk,vs,cM,cK,cS){
+  const W=760,H=210,L=44,R=44,Tp=12,Bt=26,n=lb.length,pw=W-L-R,ph=H-Tp-Bt;
+  const sb=nice((Math.max(0,...vm,...vk)||1)/4),mb=sb*4,ss=nice((Math.max(0,...vs)||1)/4),ms=ss*4;
+  const yb=v=>Tp+ph*(1-v/mb),ys=v=>Tp+ph*(1-v/ms),sl=pw/Math.max(n,1),bw=Math.max(2,Math.min(18,sl*0.32)),cx=i=>L+sl*(i+.5);
+  let g=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:900px;height:auto;max-height:240px;display:block" role="img" aria-label="Masuk, keluar dan sisa stok" font-family="Inter,sans-serif" font-size="10">`;
+  for(let k=0;k<=4;k++){const yy=yb(sb*k).toFixed(1);
+    g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="#e6ddd3"/><text x="${L-5}" y="${(+yy+3).toFixed(1)}" text-anchor="end" fill="#66605a">${fmt(r3(sb*k))}</text><text x="${W-R+5}" y="${(+yy+3).toFixed(1)}" fill="${cS}">${fmt(r3(ss*k))}</text>`}
+  const lg=Math.max(1,Math.ceil(n/12));
+  lb.forEach((k,i)=>{if(i%lg===0)g+=`<text x="${cx(i).toFixed(1)}" y="${H-9}" text-anchor="middle" fill="#66605a">${esc(k)}</text>`});
+  vm.forEach((v,i)=>{if(v>0)g+=`<rect x="${(cx(i)-bw-.5).toFixed(1)}" y="${yb(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(yb(0)-yb(v)).toFixed(1)}" rx="1.5" fill="${cM}"><title>Masuk ${fmt(v)}</title></rect>`});
+  vk.forEach((v,i)=>{if(v>0)g+=`<rect x="${(cx(i)+.5).toFixed(1)}" y="${yb(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(yb(0)-yb(v)).toFixed(1)}" rx="1.5" fill="${cK}"><title>Keluar ${fmt(v)}</title></rect>`});
+  g+=`<polyline points="${vs.map((v,i)=>cx(i).toFixed(1)+','+ys(v).toFixed(1)).join(' ')}" fill="none" stroke="${cS}" stroke-width="2" stroke-linejoin="round"/>`;
+  if(n<=31)vs.forEach((v,i)=>g+=`<circle cx="${cx(i).toFixed(1)}" cy="${ys(v).toFixed(1)}" r="2.2" fill="${cS}"><title>Sisa ${fmt(v)}</title></circle>`);
+  return g+'</svg>';
+}
 function riwayatBarang(id){
   const b=B(id);
   const semua=D.trx.filter(t=>t.items.some(i=>i.barang_id===id));
   const tgls=semua.filter(t=>!t.batal).map(t=>t.tanggal).sort();
   const awalSemua=tgls[0]||today();
-  const st={dari:geser(today(),-29),sampai:today(),g:''};
+  const st={dari:today().slice(0,8)+'01',sampai:today(),g:''};
   const o=popup('Riwayat: '+b.nama,'<div id="rbIsi"></div>','');
   o.querySelector('.modal').style.width='min(1100px,100%)';
   const warnaM='#2f7d4f',warnaK='#c0452f',warnaS='#3b6aa8';
@@ -1062,11 +1077,9 @@ function riwayatBarang(id){
         vs.push(v)})}
     const us=unitTampil(b,Math.max(1,...vs));
     const lb=bl.map(k=>lblB(k,mode));
-    const grafik=`<div class="sub2">Masuk &amp; keluar per ${mode} (dalam ${esc(u.n)})</div>
-      <div class="lg"><span><i style="background:${warnaM}"></i>Masuk</span><span><i style="background:${warnaK}"></i>Keluar</span></div>
-      ${garis(lb,[{v:vm.map(dv),warna:warnaM},{v:vk.map(dv),warna:warnaK}],mode,'Masuk dan keluar')}
-      <div class="sub2">Sisa stok akhir ${mode} (dalam ${esc(us.n)})</div>
-      ${garis(lb,[{v:vs.map(v=>r3(v/us.isi)),warna:warnaS}],mode,'Sisa stok')}`;
+    const grafik=`<div class="sub2">Masuk &amp; keluar per ${mode} (batang, ${esc(u.n)}) dan sisa stok (garis, ${esc(us.n)})</div>
+      <div class="lg"><span><i style="height:8px;border:0;background:${warnaM};border-radius:2px"></i>Masuk (batang)</span><span><i style="height:8px;border:0;background:${warnaK};border-radius:2px"></i>Keluar (batang)</span><span><i style="border-top-color:${warnaS}"></i>Sisa stok (garis)</span></div>
+      ${kombi(lb,vm.map(dv),vk.map(dv),vs.map(v=>r3(v/us.isi)),warnaM,warnaK,warnaS)}`;
     const tampil=baris.filter(x=>inP(x.t)).sort((x,y)=>bandingKey(posKey(y.t),posKey(x.t)));
     const tab=tabel(['Tanggal','Nomor','Jumlah','Gudang','Dari / Tujuan','Sisa stok','Keterangan'],tampil.map(x=>{
       const sd=x.t.batal?null:saldoSetelah(x.t,g||'');
