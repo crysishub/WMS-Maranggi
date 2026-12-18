@@ -991,10 +991,109 @@ function detailTrx(id,sorot){
 }
 const klikTrx=()=>$$('tr[data-t]').forEach(r=>r.onclick=e=>{if(e.target.closest('button,a'))return;detailTrx(r.dataset.t,r.dataset.b)});
 function riwayatBarang(id){
-  const b=B(id),rows=D.trx.filter(t=>t.items.some(i=>i.barang_id===id)).sort((a,c)=>c.tanggal.localeCompare(a.tanggal)||c.dibuat.localeCompare(a.dibuat)).flatMap(t=>t.items.filter(i=>i.barang_id===id).map(i=>({t,i,b})));
-  popup('Riwayat: '+b.nama,`<p class="sub">${esc(b.kode)} · Stok sekarang: <b>${esc(fmt(stok(b.id)))} ${esc(b.satuan_dasar)}</b> (${esc(LOK.map(l=>l.replace('Gudang ','')+' '+fmt(stok(b.id,l))).join(' · '))}) · ${rows.length} baris transaksi</p>
-  ${tabel(['Tanggal','Nomor','Jumlah','Gudang','Dari / Tujuan','Keterangan'],rows.map(x=>`<tr class="klik ${x.t.batal?'batal':''}" data-t="${x.t.id}" data-b="${id}" title="Klik untuk detail transaksi"><td>${x.t.tanggal}${x.t.jam?`<div class="mut">${String(x.t.jam).slice(0,5)}</div>`:''}</td><td>${esc(x.t.nomor)}<div class="mut">${NAMA[x.t.jenis]}</div></td><td class="num">${esc(jumlah(x))}</td><td>${x.i.lokasi}</td><td>${esc(pihak(x.t))}</td><td class="mut">${esc([x.t.no_nota&&'Nota '+x.t.no_nota,x.t.catatan,x.i.rincian,x.t.batal&&'BATAL: '+x.t.alasan_batal].filter(Boolean).join(' · '))}</td></tr>`))}<p class="mut">Klik baris untuk melihat detail seluruh transaksinya.</p>`,'');
-  klikTrx();
+  const b=B(id);
+  const semua=D.trx.filter(t=>t.items.some(i=>i.barang_id===id));
+  const tgls=semua.filter(t=>!t.batal).map(t=>t.tanggal).sort();
+  const awalSemua=tgls[0]||today();
+  const st={dari:geser(today(),-29),sampai:today(),g:''};
+  const o=popup('Riwayat: '+b.nama,'<div id="rbIsi"></div>','');
+  o.querySelector('.modal').style.width='min(1100px,100%)';
+  const warnaM='#2f7d4f',warnaK='#c0452f',warnaS='#3b6aa8';
+  function draw(){
+    if(st.dari>st.sampai)[st.dari,st.sampai]=[st.sampai,st.dari];
+    const g=st.g,lokS=g?[g]:LOK;
+    /* saldo berjalan: ulang semua transaksi barang ini menurut urutan posisi */
+    const urut=semua.filter(t=>!t.batal).sort((x,y)=>bandingKey(posKey(x),posKey(y)));
+    const sal={},per={};LOK.forEach(l=>per[l]=0);
+    const tl=[]; /* [tanggal, saldo terpilih setelah transaksi] */
+    for(const t of urut){
+      for(const i of t.items)if(i.barang_id===id)per[i.lokasi]=t.jenis==='opname'?i.qty:r3(per[i.lokasi]+i.delta);
+      sal[t.id]={...per};tl.push([t.tanggal,lokS.reduce((a,l)=>a+per[l],0)]);
+    }
+    const saldoSetelah=(t,lok)=>{const p=sal[t.id];if(!p)return null;return r3(lok?p[lok]:lokS.reduce((a,l)=>a+p[l],0))};
+    /* hitung periode */
+    const inP=t=>t.tanggal>=st.dari&&t.tanggal<=st.sampai;
+    const baris=[];
+    for(const t of semua)for(const i of t.items)if(i.barang_id===id&&(!g||i.lokasi===g))baris.push({t,i,b});
+    const aktif=baris.filter(x=>!x.t.batal&&inP(x.t));
+    let masuk=0,keluar=0,selisih=0,pin=0,pout=0;const fm=new Set(),fk=new Set(),hm=new Set(),hk=new Set();
+    for(const x of aktif){const d=x.i.delta,j=x.t.jenis;
+      if(j==='masuk'){masuk+=d;fm.add(x.t.id);hm.add(x.t.tanggal)}
+      else if(j==='keluar'){keluar+=-d;fk.add(x.t.id);hk.add(x.t.tanggal)}
+      else if(j==='pindah'){if(d>0)pin+=d;else pout+=-d}
+      else selisih+=d}
+    masuk=r3(masuk);keluar=r3(keluar);selisih=r3(selisih);pin=r3(pin);pout=r3(pout);
+    const awal=stok(id,g||undefined,D,st.dari+'|'),akhir=stok(id,g||undefined,D,geser(st.sampai,1)+'|');
+    const batasHari=st.sampai>today()?today():st.sampai;
+    const hari=Math.max(1,Math.round((new Date(batasHari+'T00:00:00Z')-new Date(st.dari+'T00:00:00Z'))/864e5)+1);
+    const nk=fk.size,nm_=fm.size,hariAk=hk.size;
+    const rK=r3(keluar/hari),rM=r3(masuk/hari);
+    const dsr=b.satuan_dasar;
+    const ket=n=>{const t=tampilSat(b,n);return t?`≈ ${fmt(t.v)} ${t.s}`:(b.satuan.length?pecah(b,n):'')};
+    const P=n=>b.satuan.length?pecah(b,n):fmt(n)+' '+dsr;
+    const kotak=[['Stok awal',P(awal),'per '+st.dari+' (sebelum transaksi hari itu)'],
+      ['Total masuk',P(masuk),nm_+' transaksi masuk'],
+      ['Total keluar',P(keluar),nk+' kali pengambilan']];
+    if(selisih)kotak.push(['Selisih opname / penyesuaian',(selisih>0?'+':'')+fmt(selisih)+' '+dsr,'koreksi hitungan fisik']);
+    if(g&&(pin||pout))kotak.push(['Pindah gudang',(pin?'+'+fmt(pin):'')+(pin&&pout?' / ':'')+(pout?'−'+fmt(pout):'')+' '+dsr,'masuk / keluar ke gudang lain']);
+    kotak.push(['Stok akhir',P(akhir),'per '+st.sampai+(g?' · '+g:'')]);
+    const cek=r3(awal+masuk-keluar+selisih+pin-pout);
+    const cocok=Math.abs(cek-akhir)<0.0005;
+    const perk=rK>0&&akhir>0?Math.floor(akhir/rK):null;
+    const analisis=[
+      ['Rata-rata keluar per hari',fmt(rK)+' '+dsr,(ket(rK)||'')+` · dari ${hari} hari`],
+      ['Rata-rata per pengambilan',nk?fmt(r3(keluar/nk))+' '+dsr:'—',nk?(ket(keluar/nk)||''):'belum ada pengeluaran'],
+      ['Frekuensi keluar',nk+' kali',hariAk+' hari aktif · '+(nk?'tiap '+fmt(Math.round(hari/nk*10)/10)+' hari sekali':'—')],
+      ['Rata-rata per hari aktif',hariAk?fmt(r3(keluar/hariAk))+' '+dsr:'—','hanya hari ada pengambilan'],
+      ['Rata-rata masuk per hari',fmt(rM)+' '+dsr,nm_+' kali masuk'],
+      ['Perkiraan stok akhir habis',perk===null?'—':perk+' hari lagi',perk===null?'perlu data keluar & stok':'stok akhir ÷ rata-rata keluar/hari']];
+    /* grafik */
+    const rentang=hari,mode=rentang<=31?'hari':rentang<=120?'minggu':'bulan';
+    const bl=bucketList(st.dari,st.sampai,mode),ix=Object.fromEntries(bl.map((k,n)=>[k,n]));
+    const vm=bl.map(()=>0),vk=bl.map(()=>0);
+    for(const x of aktif){const n=ix[bucketKey(x.t.tanggal,mode)];if(n===undefined)continue;
+      if(x.t.jenis==='masuk')vm[n]+=x.i.delta;else if(x.t.jenis==='keluar')vk[n]+=-x.i.delta}
+    const mx=Math.max(1,...vm,...vk),u=unitTampil(b,mx),dv=n=>r3(n/u.isi);
+    /* saldo akhir tiap bucket */
+    const vs=[];{let awalS=awal;
+      bl.forEach(k=>{const akhirB=mode==='hari'?k:geser(k,6);
+        let v=awalS;
+        for(const [tg,sd] of tl){if(mode==='bulan'?tg.slice(0,7)<=k:tg<=akhirB)v=sd;else break}
+        vs.push(v)})}
+    const us=unitTampil(b,Math.max(1,...vs));
+    const lb=bl.map(k=>lblB(k,mode));
+    const grafik=`<div class="sub2">Masuk &amp; keluar per ${mode} (dalam ${esc(u.n)})</div>
+      <div class="lg"><span><i style="background:${warnaM}"></i>Masuk</span><span><i style="background:${warnaK}"></i>Keluar</span></div>
+      ${garis(lb,[{v:vm.map(dv),warna:warnaM},{v:vk.map(dv),warna:warnaK}],mode,'Masuk dan keluar')}
+      <div class="sub2">Sisa stok akhir ${mode} (dalam ${esc(us.n)})</div>
+      ${garis(lb,[{v:vs.map(v=>r3(v/us.isi)),warna:warnaS}],mode,'Sisa stok')}`;
+    const tampil=baris.filter(x=>inP(x.t)).sort((x,y)=>bandingKey(posKey(y.t),posKey(x.t)));
+    const tab=tabel(['Tanggal','Nomor','Jumlah','Gudang','Dari / Tujuan','Sisa stok','Keterangan'],tampil.map(x=>{
+      const sd=x.t.batal?null:saldoSetelah(x.t,g||'');
+      const pg=!g&&!x.t.batal&&sal[x.t.id]?LOK.map(l=>l.replace('Gudang ','')+' '+fmt(sal[x.t.id][l])).join(' · '):'';
+      return `<tr class="klik ${x.t.batal?'batal':''}" data-t="${x.t.id}" data-b="${id}" title="Klik untuk detail transaksi"><td>${x.t.tanggal}${x.t.jam?`<div class="mut">${String(x.t.jam).slice(0,5)}</div>`:''}</td><td>${esc(x.t.nomor)}<div class="mut">${NAMA[x.t.jenis]}</div></td><td class="num">${esc(jumlah(x))}</td><td>${x.i.lokasi}</td><td>${esc(pihak(x.t))}</td><td class="num">${sd===null?'—':`<b>${esc(fmt(sd))}</b> ${esc(dsr)}${b.satuan.length?`<div class="mut">${esc(pecah(b,sd))}</div>`:''}${pg?`<div class="mut">${esc(pg)}</div>`:''}`}</td><td class="mut">${esc([x.t.no_nota&&'Nota '+x.t.no_nota,x.t.catatan,x.i.rincian,x.t.batal&&'BATAL: '+x.t.alasan_batal].filter(Boolean).join(' · '))}</td></tr>`}));
+    const isi=o.querySelector('#rbIsi');
+    isi.innerHTML=`<p class="sub">${esc(b.kode)} · Stok sekarang: <b>${esc(fmt(stok(id)))} ${esc(dsr)}</b> (${esc(LOK.map(l=>l.replace('Gudang ','')+' '+fmt(stok(id,l))).join(' · '))}) · ${semua.length} transaksi</p>
+    <div class="bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px">
+      <label>Dari<input type="date" id="rbDari" value="${st.dari}"></label>
+      <label>Sampai<input type="date" id="rbSmp" value="${st.sampai}"></label>
+      <label>Gudang<select id="rbG"><option value="">Semua gudang</option>${LOK.map(l=>`<option ${g===l?'selected':''}>${l}</option>`).join('')}</select></label>
+      <button type="button" data-q="7">7 hari</button><button type="button" data-q="30">30 hari</button><button type="button" data-q="bln">Bulan ini</button><button type="button" data-q="all">Semua</button></div>
+    ${lapTiles(kotak)}
+    <p class="mut" style="margin:4px 0 10px">${cocok?'✔ Stok awal + masuk − keluar'+(selisih?' ± selisih':'')+(g?' ± pindah':'')+' = stok akhir.':'⚠ Hitungan tidak sama dengan stok akhir ('+fmt(cek)+' vs '+fmt(akhir)+') — kemungkinan ada transaksi pindah antar gudang; pilih gudang tertentu untuk rincian.'}</p>
+    <div class="sub2">Analisis pengeluaran &amp; pemasukan</div>
+    ${lapTiles(analisis)}
+    ${grafik}
+    <div class="sub2">Riwayat transaksi &amp; sisa stok (${tampil.length} baris)</div>
+    ${tab}<p class="mut">Sisa stok = stok setelah transaksi itu${g?' di '+esc(g):' (semua gudang)'}. Klik baris untuk melihat detail seluruh transaksinya.</p>`;
+    const ubah=()=>{st.dari=isi.querySelector('#rbDari').value||st.dari;st.sampai=isi.querySelector('#rbSmp').value||st.sampai;st.g=isi.querySelector('#rbG').value;draw()};
+    ['#rbDari','#rbSmp','#rbG'].forEach(q=>isi.querySelector(q).onchange=ubah);
+    isi.querySelectorAll('[data-q]').forEach(bt=>bt.onclick=()=>{const q=bt.dataset.q,h=today();
+      if(q==='7'){st.dari=geser(h,-6);st.sampai=h}else if(q==='30'){st.dari=geser(h,-29);st.sampai=h}
+      else if(q==='bln'){st.dari=h.slice(0,8)+'01';st.sampai=h}else{st.dari=awalSemua;st.sampai=h}draw()});
+    klikTrx();
+  }
+  draw();
 }
 const tampilSat=(b,n)=>{const s=b.satuan_tampil||b.satuan_default;if(!s||s===b.satuan_dasar)return null;const i=isiOf(b,s);return i?{v:r3(n/i),s}:null};
 function halStok(m){
