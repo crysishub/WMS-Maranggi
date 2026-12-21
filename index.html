@@ -470,7 +470,7 @@ function dashboard(m){
   const hari=[];for(let n=13;n>=0;n--){const d=new Date(dash.sampai+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);const t=d.toISOString().slice(0,10);if(t>=dash.dari)hari.push([t,lines(masuk.filter(x=>x.tanggal===t)).length,lines(keluar.filter(x=>x.tanggal===t)).length])}
   const max=Math.max(1,...hari.flatMap(h=>[h[1],h[2]]));
   const kpi=(l,v,s,c='')=>`<div class="card"><span class="mut">${l}</span><p class="big ${c}" style="margin:2px 0 0">${v}</p><span class="mut">${s}</span></div>`;
-  const anDash={top:analisisBarang({dari:dash.dari,sampai:dash.sampai}).sort(urutAn.frek).slice(0,5),habis:analisisBarang({dari:geser(today(),-29),sampai:today()}).filter(r=>r.sisa!==null&&r.stok>=0).sort(urutAn.sisa).slice(0,5)};
+  const anDash={top:analisisBarang({dari:dash.dari,sampai:dash.sampai}).sort(urutAn.frek).slice(0,5),habis:perkiraanStok({}).filter(r=>['Di bawah buffer','Pesan sekarang'].includes(r.status)).sort(urutDos).slice(0,5)};
   const opn=D.trx.filter(t=>!t.batal&&t.jenis==='opname'&&t.tipe_opname!=='Cek').map(t=>t.tanggal).sort().pop();
   m.innerHTML=`${judul('Dashboard','Ringkasan persediaan dan pergerakan barang gudang')}
   <div class="card noprint"><div class="grid"><label>Dari tanggal<input type="date" data-d="dari" value="${dash.dari}"></label><label>Sampai tanggal<input type="date" data-d="sampai" value="${dash.sampai}"></label></div></div>
@@ -481,13 +481,13 @@ function dashboard(m){
   <div class="card"><h3>Aktivitas harian (maks. 14 hari) <span class="mut"><b style="color:var(--c600)">■</b> masuk · <b style="color:var(--g4)">■</b> keluar</span></h3><div class="chart">${hari.map(([t,a,b])=>`<div class="day" title="${t}: ${a} baris masuk, ${b} baris keluar"><div class="cols"><i style="height:${a/max*100}%"></i><i style="height:${b/max*100}%"></i></div><span class="mut">${t.slice(8)}</span></div>`).join('')}</div></div>
   <div class="two"><div class="card"><h3>Permintaan per divisi (baris barang)</h3>${bars(hitung(lines(keluar),x=>nm('divisi',x.t.divisi_id)))}</div>
   <div class="card"><h3>Barang paling sering keluar <span class="mut">(hari aktif)</span></h3>${tabel(['Barang','Hari','Kali'],anDash.top.map(r=>`<tr class="klik" data-rb="${r.b.id}"><td>${esc(r.b.nama)}</td><td class="num">${r.hariAktif}</td><td class="num">${r.kali}</td></tr>`))}<p class="mut">Periode ${dash.dari} s/d ${dash.sampai}. <a href="#" class="goAn">Lihat semua →</a></p></div>
-  <div class="card"><h3>Segera habis <span class="mut">(pemakaian 30 hari terakhir)</span></h3>${tabel(['Barang','Stok','Sisa hari'],anDash.habis.map(r=>`<tr class="klik" data-rb="${r.b.id}"><td>${esc(r.b.nama)}</td><td>${esc(pecah(r.b,r.stok))}</td><td class="num ${r.sisa<=7?'red':r.sisa<=14?'amb':''}"><b>${fmtSisa(r.sisa)}</b></td></tr>`))}<p class="mut">Stok ÷ rata-rata keluar per hari. <a href="#" class="goAn">Lihat semua →</a></p></div>
+  <div class="card"><h3>Segera habis <span class="mut">(perkiraan hari aman)</span></h3>${tabel(['Barang','Stok','Status'],anDash.habis.map(r=>`<tr class="klik" data-rb="${r.b.id}"><td>${esc(r.b.nama)}</td><td>${esc(pecah(r.b,r.stok))}</td><td class="${r.warna}"><b>${esc(r.status)}</b><div class="mut">${r.status==='Di bawah buffer'?'buffer '+esc(pecah(r.b,r.buffer)):'aman '+fmtSisa(r.aman)}</div></td></tr>`))||''}<p class="mut">Hari aman = (stok − penarikan terbesar) ÷ laju harian. <a href="#" class="goAn" data-tab="dos">Lihat semua →</a></p></div>
   ${(D.cek||[]).length?`<div class="card"><h3>Cek harian <span class="mut">(sisa isi)</span></h3>${tabel(['Barang','Terakhir','Status'],cekStatus(today()).map(r=>`<tr class="klik" data-rb="${r.b.id}"><td>${esc(r.b.nama)}</td><td>${r.last?esc(fmt(r.last.i.qty)+' '+r.b.satuan_dasar)+'<div class="mut">'+r.last.t.tanggal+'</div>':'—'}</td><td class="${r.warna}"><b>${esc(r.status)}</b></td></tr>`))}<p class="mut"><a href="#" class="goCek">Buka Cek Harian →</a></p></div>`:''}
   <div class="card"><h3>Perlu dipesan / diproduksi</h3>${tabelU(['Barang','Stok','Minimum'],tipis.concat(kosong.filter(b=>b.stok_min>0)).map(b=>`<tr><td>${esc(b.nama)}</td><td class="red">${esc(pecah(b,total.get(b.id)))}</td><td>${esc(pecah(b,b.stok_min))}</td></tr>`))}<p class="mut">Muncul setelah stok minimum diisi di Master Barang.</p></div>
   <div class="card"><h3>Transaksi terakhir</h3>${tabelU(['Tanggal','Nomor','Isi'],[...D.trx].sort((a,b)=>b.dibuat.localeCompare(a.dibuat)).slice(0,8).map(t=>`<tr class="${t.batal?'batal':''}"><td>${t.tanggal}</td><td>${esc(t.nomor)}<div class="mut">${NAMA[t.jenis]} ${esc(pihak(t))}</div></td><td class="num">${t.items.length} baris</td></tr>`))}</div></div>`;
   $$('[data-d]').forEach(el=>el.onchange=()=>{if(el.value){dash[el.dataset.d]=el.value;render()}});
   $$('.goCek').forEach(a=>a.onclick=e=>{e.preventDefault();page='cek';render();scrollTo(0,0)});
-  $$('.goAn').forEach(a=>a.onclick=e=>{e.preventDefault();page='analisis';render();scrollTo(0,0)});
+  $$('.goAn').forEach(a=>a.onclick=e=>{e.preventDefault();anTab=a.dataset.tab||'peringkat';page='analisis';render();scrollTo(0,0)});
   $$('#main tr[data-rb]').forEach(r=>r.onclick=()=>riwayatBarang(r.dataset.rb));
 }
 
@@ -1226,6 +1226,66 @@ function aturCek(){
   gambar();
 }
 
+/* ---------- PERKIRAAN SISA HARI (Days of Supply, metode Croston + buffer penarikan terbesar) ---------- */
+const leadHari=()=>{const v=store.get('wms_lead');return v==null||isNaN(+v)?2:Math.max(0,+v)};
+const ikutAn=b=>b.ikut_analisis==null?b.jenis!=='Retail':!!b.ikut_analisis;
+const PRIO={'Perlu dicek':0,'Di bawah buffer':1,'Pesan sekarang':2,'Waktunya ditarik':3,'Aman':4,'Data tipis':5,'Belum ada data':6};
+const urutDos=(a,c)=>PRIO[a.status]-PRIO[c.status]||(a.aman??1e9)-(c.aman??1e9)||urutKode(a.b,c.b);
+function perkiraanStok(o){
+  const hariIni=today(),lead=leadHari(),cek=new Set((D.cek||[]).map(c=>c.barang_id)),per=new Map(),awalB=new Map();
+  for(const t of D.trx){if(t.batal)continue;for(const i of t.items){
+    const f=awalB.get(i.barang_id);if(!f||t.tanggal<f)awalB.set(i.barang_id,t.tanggal);
+    if(t.jenis==='keluar'&&t.tanggal<=hariIni&&(!o.divisi||t.divisi_id===o.divisi)){let h=per.get(i.barang_id);if(!h){h={};per.set(i.barang_id,h)}h[t.tanggal]=r3((h[t.tanggal]||0)+Math.abs(i.delta))}}}
+  const rows=[];
+  for(const b of D.barang){if(!b.aktif||cek.has(b.id)||!ikutAn(b))continue;
+    if(o.pilih&&!o.pilih(b))continue;
+    const hm=per.get(b.id)||{},tg=Object.keys(hm).sort(),stk=stok(b.id),mulai=awalB.get(b.id)||hariIni;
+    let w=28,ev=[];for(const W of [28,56,84]){w=W;const st=geser(hariIni,-(W-1));ev=tg.filter(d=>d>=(st>mulai?st:mulai));if(ev.length>=4)break}
+    const n=ev.length,r={b,stok:stk,n,w,status:'',warna:'',aman:null,Z:null,P:null,laju:null,buffer:null,hSejak:null,yakin:'Tipis',lastK:ev[n-1]||''};
+    if(n>0){const vals=ev.map(d=>hm[d]),tot=vals.reduce((a,x)=>a+x,0),desc=[...vals].sort((a,c)=>c-a);
+      r.Z=tot/n;r.buffer=n>=3?desc[1]:desc[0];r.hSejak=hariSel(ev[n-1],hariIni);r.yakin=n>=6?'Tinggi':n>=4?'Sedang':n>=3?'Rendah':'Tipis';
+      if(n>=2){r.P=hariSel(ev[0],ev[n-1])/(n-1);r.laju=r.Z/r.P}}
+    if(stk<0){r.status='Perlu dicek';r.warna='red'}
+    else if(n===0){r.status='Belum ada data'}
+    else if(n<3){r.status='Data tipis'}
+    else if(stk<=r.buffer){r.status='Di bawah buffer';r.warna='red';r.aman=0}
+    else{r.aman=(stk-r.buffer)/r.laju;
+      if(r.aman<=lead){r.status='Pesan sekarang';r.warna='red'}
+      else if(r.hSejak>=r.P){r.status='Waktunya ditarik';r.warna='amb'}
+      else{r.status='Aman';r.warna='grn'}}
+    rows.push(r)}
+  return rows;
+}
+let fp={q:'',jb:'',kategori:'',divisi:'',status:''};
+function halPerkiraan(m){
+  m.innerHTML=`${judul('Analisis Barang','Perkiraan sisa hari stok gudang, dihitung dari pola penarikan (jumlah per tarik dan jarak antar-tarik)')}${tabAn()}<div class="card"><div class="grid noprint">
+    <label>Cari barang<input data-p="q" value="${esc(fp.q)}" placeholder="Nama / SKU"></label>
+    <label>Tipe<select data-p="jb">${opt(JENIS,fp.jb,'Semua tipe')}</select></label><label>Kategori<select data-p="kategori">${opt(KATS(),fp.kategori,'Semua kategori')}</select></label>
+    <label>Divisi<select data-p="divisi">${opt(D.divisi.map(x=>[x.id,x.nama]),fp.divisi,'Semua divisi')}</select></label>
+    <label>Status<select data-p="status">${opt(Object.keys(PRIO).map(k=>[k,k]),fp.status,'Semua status')}</select></label>
+    <label>Waktu tunggu (hari)<input type="number" min="0" step="1" id="leadH" value="${leadHari()}"></label></div>
+    <div id="hasilP"></div><div class="row noprint"><button id="csvP">Unduh Excel (CSV)</button><button onclick="print()">Cetak</button></div></div>`;
+  pasangTab(m);
+  const hitung=()=>perkiraanStok({divisi:fp.divisi,pilih:b=>lolos(b,{...FKOSONG,q:fp.q,jenis:fp.jb,kategori:fp.kategori})}).filter(r=>!fp.status||r.status===fp.status).sort(urutDos);
+  const gambar=()=>{const rows=hitung(),c=k=>rows.filter(r=>r.status===k).length;
+    $('#hasilP').innerHTML=`${lapTiles([['Di bawah buffer',c('Di bawah buffer'),'stok ≤ penarikan terbesar'],['Pesan sekarang',c('Pesan sekarang'),'hari aman ≤ '+leadHari()+' hari'],['Waktunya ditarik',c('Waktunya ditarik'),'sudah lewat jarak biasa'],['Aman',c('Aman'),'dari '+rows.length+' barang'],['Data tipis / belum ada',c('Data tipis')+c('Belum ada data'),'kurang dari 3 penarikan']])}
+    ${tabelU(['Barang','Stok','Laju / hari','Buffer','Hari aman','Tarik terakhir','Perkiraan tarik','Dasar data','Status'],rows.map(r=>{const b=r.b;
+      return `<tr class="klik" data-rb="${b.id}"><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td><td class="num" data-v="${r.stok}">${esc(r.stok<0?'−'+pecah(b,-r.stok):pecah(b,r.stok))}</td>
+      <td class="num" data-v="${r.laju??-1}">${r.laju===null?'—':esc(fmtR(b,r.laju,true))+(fmtR(b,r.laju,true).includes('tiap')?'':'/hari')}</td>
+      <td class="num" data-v="${r.buffer??-1}">${r.buffer===null?'—':esc(pecah(b,r.buffer))}</td>
+      <td class="num" data-v="${r.aman??1e9}">${r.aman===null?'—':'<b>'+fmtSisa(r.aman)+'</b>'}</td>
+      <td data-v="${r.hSejak??1e9}">${r.lastK?esc(r.lastK)+'<div class="mut">'+r.hSejak+' hari lalu'+(r.P?' · biasanya tiap '+fmt(Math.round(r.P*10)/10)+' hari':'')+'</div>':'—'}</td>
+      <td class="num" data-v="${r.Z??-1}">${r.Z===null?'—':esc(fmtR(b,r.Z))}</td>
+      <td data-v="${r.n}">${r.n?`${r.n} kali / ${r.w} hari<div class="mut">keyakinan ${r.yakin}</div>`:'—'}</td>
+      <td class="${r.warna}" data-v="${PRIO[r.status]}"><b>${esc(r.status)}</b></td></tr>`}))}
+    <p class="mut">Laju = rata-rata jumlah per tarik ÷ rata-rata jarak hari antar-tarik. Buffer = penarikan terbesar kedua (per hari) pada jendela data. Hari aman = (stok − buffer) ÷ laju. Jendela data 28 hari, otomatis diperluas ke 56 lalu 84 hari bila penarikannya kurang dari 4 kali. Galon/arang (Cek Harian) dan barang yang tidak ikut analisis tidak dihitung.</p>`;
+    $$('#hasilP tr[data-rb]').forEach(r=>r.onclick=()=>riwayatBarang(r.dataset.rb))};
+  $$('[data-p]').forEach(el=>el[el.tagName==='INPUT'?'oninput':'onchange']=()=>{fp[el.dataset.p]=el.value;gambar()});
+  $('#leadH').onchange=e=>{store.set('wms_lead',Math.max(0,+e.target.value||0));gambar()};
+  $('#csvP').onclick=()=>{const rows=hitung();csv('perkiraan_sisa_hari_'+today()+'.csv',[['SKU','Barang','Satuan terkecil','Stok','Laju per hari','Buffer','Hari aman','Tarik terakhir','Hari sejak tarik','Jarak biasa (hari)','Perkiraan tarik','Jumlah penarikan','Jendela (hari)','Keyakinan','Status'],...rows.map(r=>[r.b.kode,r.b.nama,r.b.satuan_dasar,r.stok,r.laju===null?'':r3(r.laju),r.buffer??'',r.aman===null?'':Math.floor(r.aman),r.lastK,r.hSejak??'',r.P===null?'':Math.round(r.P*10)/10,r.Z===null?'':r3(r.Z),r.n,r.w,r.yakin,r.status])])};
+  gambar();
+}
+
 /* ---------- PERGERAKAN BARANG ---------- */
 let fg={dari:today().slice(0,8)+'01',sampai:today(),q:'',jb:'',kategori:'',divisi:'',gudang:'',jenis:{masuk:1,keluar:1,pindah:1,selisih:1},status:'',hanya:1,batas:60,urut:'gerak'};
 function pergerakan(o){
@@ -1309,7 +1369,7 @@ const SAT_URAI=/^(kg|kilo|gr|g|gram|ml|l|lt|ltr|liter|cc)$/i;
 function fmtRU(b,n,unit,tiap){
   n=Number(n)||0;const kont=SAT_URAI.test(unit)&&b.jenis!=='Setengah Jadi';
   if(kont)return n.toLocaleString('id-ID',{maximumFractionDigits:n<10?1:0})+' '+unit;
-  if(n>0&&n<1)return tiap?`1 ${unit} tiap ${Math.round(1/n)} hari`:'< 1 '+unit;
+  if(n>0&&n<1){if(!tiap)return '< 1 '+unit;const k=Math.round(1/n);return k<=1?'1 '+unit:`1 ${unit} tiap ${k} hari`}
   return Math.round(n).toLocaleString('id-ID')+' '+unit;
 }
 const fmtR=(b,n,tiap)=>fmtRU(b,n,b.satuan_dasar,tiap);
@@ -1334,9 +1394,13 @@ function analisisBarang(o){
     return {b:v.b,kali:v.ts.size,hariAktif:v.hs.size,tot:v.tot,rata:r3(v.tot/v.ts.size),stok:stk,hari,sisa:rpd>0?(stk>0?stk/rpd:0):null}});
 }
 let fa={dari:today().slice(0,8)+'01',sampai:today(),jb:'',kategori:'',divisi:'',gudang:'',q:'',urut:'frek'};
-function halAnalisis(m){
+let anTab='peringkat';
+const tabAn=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${anTab==='peringkat'?'p':''}" data-tab="peringkat">Peringkat keluar</button><button class="${anTab==='dos'?'p':''}" data-tab="dos">Perkiraan sisa hari</button></div>`;
+const pasangTab=m=>m.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{anTab=b.dataset.tab;render()});
+function halAnalisis(m){anTab==='dos'?halPerkiraan(m):halPeringkat(m)}
+function halPeringkat(m){
   const opsiU=[['frek','Frekuensi (hari aktif)'],['jumlah','Jumlah keluar'],['rata','Rata-rata per pengambilan'],['sisa','Sisa hari (paling cepat habis)']];
-  m.innerHTML=`${judul('Analisis Barang','Barang yang paling sering keluar dan yang paling cepat habis, dihitung dari transaksi keluar')}<div class="card"><div class="grid noprint">
+  m.innerHTML=`${judul('Analisis Barang','Barang yang paling sering keluar dan yang paling cepat habis, dihitung dari transaksi keluar')}${tabAn()}<div class="card"><div class="grid noprint">
     <label>Dari<input type="date" data-a="dari" value="${fa.dari}"></label><label>Sampai<input type="date" data-a="sampai" value="${fa.sampai}"></label>
     <label>Cari barang<input data-a="q" value="${esc(fa.q)}" placeholder="Nama / SKU"></label>
     <label>Tipe<select data-a="jb">${opt(JENIS,fa.jb,'Semua tipe')}</select></label><label>Kategori<select data-a="kategori">${opt(KATS(),fa.kategori,'Semua kategori')}</select></label>
@@ -1358,6 +1422,7 @@ function halAnalisis(m){
     `<p class="mut">Hari aktif = jumlah hari ada pengambilan. Sisa hari = stok sekarang ÷ rata-rata keluar per hari pada periode ini (merah ≤ 7 hari, kuning ≤ 14 hari). Klik baris untuk melihat riwayat barang.</p>`;
     $$('#hasilA tr[data-rb]').forEach(r=>r.onclick=()=>riwayatBarang(r.dataset.rb));
   };
+  pasangTab(m);
   $$('[data-a]').forEach(el=>el[el.tagName==='INPUT'&&el.type!=='date'?'oninput':'onchange']=()=>{fa[el.dataset.a]=el.value;gambar()});
   $$('[data-q]').forEach(bt=>bt.onclick=()=>{const q=bt.dataset.q,h=today();
     if(q==='7'){fa.dari=geser(h,-6)}else if(q==='30'){fa.dari=geser(h,-29)}else if(q==='bln'){fa.dari=h.slice(0,8)+'01'}
@@ -1689,7 +1754,7 @@ function bukaFormBarang(e,terpakai){
   <label>SKU<input name="kode" required value="${esc(e.kode)}" placeholder="mis. APP-001"></label><label>Nama Item<input name="nama" required value="${esc(e.nama)}"></label>
   <label>Tipe<select name="jenis">${opt(JENIS,e.jenis)}</select></label><label>Kategori<input name="kategori" list="dlKat" required value="${esc(e.kategori||'')}"><datalist id="dlKat">${KATS().map(k=>`<option value="${esc(k)}">`).join('')}</datalist></label>
   <label>Gudang Utama<select name="lokasi_default">${opt(LOK,e.lokasi_default)}</select></label><label>Satuan default (dipilih awal saat input)<select name="satuan_default"></select></label>
-  <label>Satuan tampil di Stok Barang<select name="satuan_tampil"></select></label><label>Stok minimum<span class="dua"><input name="stok_min_v" type="number" min="0" step="any" value="0"><select name="satuan_min"></select></span></label><label>Status<select name="aktif">${opt([['1','Aktif'],['0','Nonaktif']],e.aktif?'1':'0')}</select></label></div>
+  <label>Satuan tampil di Stok Barang<select name="satuan_tampil"></select></label><label>Stok minimum<span class="dua"><input name="stok_min_v" type="number" min="0" step="any" value="0"><select name="satuan_min"></select></span></label><label>Status<select name="aktif">${opt([['1','Aktif'],['0','Nonaktif']],e.aktif?'1':'0')}</select></label><label>Ikut perkiraan sisa hari<select name="ikut_analisis">${opt([['','Otomatis (Retail tidak ikut)'],['1','Ikut'],['0','Tidak ikut']],e.ikut_analisis==null?'':e.ikut_analisis?'1':'0')}</select></label></div>
   <h3 style="margin-top:14px">Daftar satuan (maksimal 4)</h3><div id="konv" hidden style="background:#fff7e6;border:1px solid #e0b44c;border-radius:8px;padding:10px;margin:8px 0"><b>Satuan terkecil diganti.</b> Angka stok &amp; riwayat lama ikut dikonversi.<label style="margin-top:6px">1 <span id="kLama"></span> lama = berapa <span id="kBaru"></span>?<input name="faktor" type="number" min="0" step="any" value="1"></label><span class="mut">Contoh: 1 btl = 50 gr, isi 50. Kalau hanya salah tulis nama satuan, biarkan 1. Isi satuan lain di bawah dan stok minimum diisi ulang dalam satuan baru.</span></div><p class="mut">Satuan 1 adalah satuan terkecil (isi selalu 1). Isi = berapa satuan terkecil dalam 1 satuan tersebut. Contoh: satuan 1 gram, maka kg = 1000, karung = 50000. Perubahan hanya berlaku untuk transaksi baru.</p>
   <div class="grid g2">${[0,1,2,3].map(n=>`<div class="satu"><label>Satuan ${n+1}${n===0?' (terkecil)':''}<input name="su${n}" ${n===0?'required':''} value="${esc(nm(n))}" ></label><label>Isi<input name="si${n}" type="number" min="0" step="any" ${n===0?'value="1" disabled':`value="${is(n)}"`}></label></div>`).join('')}</div></form>`;
   const o=popup(e.nama?'Ubah barang':'Barang baru',html,'<button type="submit" form="f" class="p">Simpan barang</button>');
@@ -1716,7 +1781,7 @@ function bukaFormBarang(e,terpakai){
     if(!v.nama.trim()||!dasar||!v.kode.trim())return toast('SKU, nama, dan satuan terkecil wajib diisi',true);
     if(D.barang.some(b=>b.id!==e.id&&b.kode.toLowerCase()===v.kode.trim().toLowerCase()))return toast('SKU sudah dipakai barang lain',true);
     const sdf=pakai.includes((v.satuan_default||'').toLowerCase())?v.satuan_default:null;
-    aksi(()=>api().barang({id:e.id,kode:v.kode.trim(),kategori:v.kategori.trim(),nama:v.nama.trim(),jenis:v.jenis,satuan_dasar:dasar,faktor:(terpakai&&dasar!==e.satuan_dasar)?+f.faktor.value:undefined,satuan_tampil:pakai.includes((v.satuan_tampil||'').toLowerCase())?v.satuan_tampil:null,satuan_default:sdf===dasar?null:sdf,lokasi_default:v.lokasi_default,stok_min:+baseMin.toFixed(3),satuan_min:pakai.includes((v.satuan_min||'').toLowerCase())&&v.satuan_min!==dasar?v.satuan_min:null,aktif:v.aktif==='1',satuan}),'Barang tersimpan',()=>{edit=null});
+    aksi(()=>api().barang({id:e.id,kode:v.kode.trim(),kategori:v.kategori.trim(),nama:v.nama.trim(),jenis:v.jenis,satuan_dasar:dasar,faktor:(terpakai&&dasar!==e.satuan_dasar)?+f.faktor.value:undefined,satuan_tampil:pakai.includes((v.satuan_tampil||'').toLowerCase())?v.satuan_tampil:null,satuan_default:sdf===dasar?null:sdf,lokasi_default:v.lokasi_default,stok_min:+baseMin.toFixed(3),satuan_min:pakai.includes((v.satuan_min||'').toLowerCase())&&v.satuan_min!==dasar?v.satuan_min:null,aktif:v.aktif==='1',ikut_analisis:v.ikut_analisis===''?null:v.ikut_analisis==='1',satuan}),'Barang tersimpan',()=>{edit=null});
   };
 }
 
