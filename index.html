@@ -171,6 +171,7 @@ const db={
   gudangMassal:(ids,lokasi)=>http('/rest/v1/rpc/set_barang_gudang',{method:'POST',body:{p_ids:ids,p_lokasi:lokasi}}),
   aktifMassal:(ids,aktif)=>http('/rest/v1/rpc/set_barang_aktif',{method:'POST',body:{p_ids:ids,p_aktif:aktif}}),
   trx:p=>http('/rest/v1/rpc/simpan_transaksi',{method:'POST',body:{p}}),
+  koreksiMinus:p=>http('/rest/v1/rpc/koreksi_saldo_minus',{method:'POST',body:{p}}),
   sesuai:p=>http('/rest/v1/rpc/penyesuaikan_stok',{method:'POST',body:{p_tanggal:p.tanggal,p_waktu:p.waktu,p_alasan:p.alasan,p_arah:p.arah}}),
   opdiv:p=>http('/rest/v1/rpc/simpan_opname_divisi',{method:'POST',body:{p}}),
   batalOpdiv:(id,alasan)=>http('/rest/v1/rpc/batal_opname_divisi',{method:'POST',body:{p_id:id,p_alasan:alasan}}),
@@ -277,6 +278,14 @@ const demo={
     const aw='PS-'+p.tanggal.replaceAll('-','/')+'-',t={id:uid(),nomor:aw+String(d.trx.filter(x=>x.nomor?.startsWith(aw)).length+1).padStart(3,'0'),jenis:'penyesuaian',tanggal:p.tanggal,waktu:p.waktu,catatan:p.alasan.trim(),batal:false,dibuat:new Date().toISOString(),
       items:rows.map(({b,i,o})=>({barang_id:b.id,lokasi:i.lokasi,qty:Math.abs(i.delta),satuan:b.satuan_dasar,isi:1,delta:i.delta,rincian:`Opname ${o.nomor}: fisik ${i.qty} ${b.satuan_dasar}, stok sistem ${r3(i.qty-i.delta)} ${b.satuan_dasar}`}))};
     d.trx.push(t);store.set('wms_demo_v5',d);return t.nomor+' ('+rows.length+' barang)';
+  },
+  async koreksiMinus(p){
+    const d=await this.load(),grup=new Map();
+    for(const e of p.items){const k=e.tanggal+'|'+e.waktu;if(!grup.has(k))grup.set(k,[]);grup.get(k).push(e)}
+    for(const [k,l] of grup){const [tg,wk]=k.split('|'),aw='PS-'+tg.replaceAll('-','/')+'-';
+      d.trx.push({id:uid(),nomor:aw+String(d.trx.filter(x=>x.nomor?.startsWith(aw)).length+1).padStart(3,'0'),jenis:'penyesuaian',tanggal:tg,waktu:wk,catatan:'Masuk tidak tercatat (koreksi saldo minus)',batal:false,dibuat:new Date().toISOString(),
+        items:l.map(e=>{const b=B2(d,e.barang_id);return {barang_id:e.barang_id,lokasi:e.lokasi,qty:e.jumlah,satuan:b.satuan_dasar,isi:1,delta:e.jumlah,rincian:'Koreksi saldo minus: masuk tidak tercatat'}})})}
+    store.set('wms_demo_v5',d);return grup.size+' transaksi penyesuaian, '+p.items.length+' baris';
   },
   async batal(id,alasan){
     const d=await this.load(),t=d.trx.find(x=>x.id===id);t.batal=true;t.alasan_batal=alasan;
@@ -861,11 +870,14 @@ function halOpname(m){
     <p class="mut">Baris yang dikosongkan tidak ikut disimpan. Isi 0 jika barang habis.</p>
     <div class="row"><button class="p" id="tinjau">🔎 Selesai hitung, tinjau</button><button class="x" id="buang">Buang draf</button></div></div>
   <div class="card"><h3>🔧 Penyesuaian stok</h3>
+    <div class="row noprint" style="margin:0 0 10px"><button type="button" id="psT1" class="p">Dari selisih opname</button><button type="button" id="psT2">Dari saldo minus</button></div>
+    <div id="psP2" hidden>${panelMinus()}</div><div id="psP1">
     <p class="sub">Menyambungkan kartu stok ke hasil opname yang sudah tersimpan. Dibuat satu transaksi berlabel "Penyesuaian Stok" berisi selisih tiap barang. Catatan masuk/keluar tidak diubah, dan penyesuaian bisa dibatalkan di Riwayat Transaksi. Lakukan setelah semua barang masuk/keluar pada tanggal itu selesai diinput.</p>
     <div class="grid"><label>Tanggal opname<input type="date" id="psTgl" value="${esc(ps.tanggal||opn.tanggal)}"></label><label>Waktu opname<select id="psWkt">${opt([['Closing','Closing'],['Pagi','Pagi']],ps.waktu)}</select></label>
     <label>Yang disesuaikan<select id="psArah">${opt([['semua','Semua selisih'],['minus','Hanya minus'],['plus','Hanya plus']],ps.arah)}</select></label>
     <label>Alasan (wajib)<input id="psAlasan" value="${esc(ps.alasan)}" placeholder="mis. catatan masuk/keluar belum lengkap"></label></div>
-    <div class="row"><button id="psLihat">🔎 Lihat selisih &amp; buat penyesuaian</button></div></div>`;
+    <div class="row"><button id="psLihat">🔎 Lihat selisih &amp; buat penyesuaian</button></div>
+    <div class="sub2" style="margin-top:14px">Riwayat stok opname <span class="mut">(klik "Pilih" untuk mengisi tanggal &amp; waktu di atas)</span></div>${riwayatOpnameBaris()}</div></div>`;
   const saring=()=>{let tampil=0;
     $$('.baris').forEach((el,n)=>{const r=opn.items[n],b=B(r.barang_id);
       const ok=lolos(b,{...FKOSONG,q:fOpn.q,jenis:fOpn.jenis})&&(!fOpn.gudang||r.lokasi===fOpn.gudang)&&(!fOpn.isi||(fOpn.isi==='sudah')===terisi(r));
@@ -883,6 +895,13 @@ function halOpname(m){
     inp.oninput=()=>{r.hitung={[r.sat]:inp.value};r.diisi=new Date().toISOString();simpanDraf();$('#jml').textContent=`${opn.items.filter(terisi).length} dari ${opn.items.length} sudah dihitung`};
     sat.onchange=()=>{r.sat=sat.value;r.hitung={[r.sat]:inp.value};simpanDraf()}});
   $$('[data-del]').forEach(b=>b.onclick=()=>{opn.items.splice(+b.dataset.del,1);simpanDraf();render()});
+  $('#psT1').onclick=()=>{$('#psP1').hidden=false;$('#psP2').hidden=true;$('#psT1').classList.add('p');$('#psT2').classList.remove('p')};
+  $('#psT2').onclick=()=>{$('#psP1').hidden=true;$('#psP2').hidden=false;$('#psT2').classList.add('p');$('#psT1').classList.remove('p')};
+  const kmAll=$('#kmSemua');if(kmAll)kmAll.onchange=()=>$$('[data-km]').forEach(c=>c.checked=kmAll.checked);
+  const kmL=$('#kmLihat');if(kmL)kmL.onclick=()=>{const pilih=new Set($$('[data-km]:checked').map(c=>c.dataset.km));if(!pilih.size)return toast('Pilih minimal satu barang',true);
+    const hs=periodeMinus();previewMinus([...hs.entries()].filter(([id])=>pilih.has(id)).flatMap(([,x])=>x),'Koreksi saldo minus ('+pilih.size+' barang)')};
+  $$('[data-ps]').forEach(bt=>bt.onclick=()=>{const [tg,wk]=bt.dataset.ps.split('|');$('#psTgl').value=tg;$('#psWkt').value=wk;psAmbil();
+    $$('tr[data-psr]').forEach(r=>r.classList.toggle('sorot',r.dataset.psr===bt.dataset.ps));$('#psAlasan').focus();$('#psAlasan').scrollIntoView({block:'center',behavior:'smooth'})});
   const psAmbil=()=>{ps={tanggal:$('#psTgl').value,waktu:$('#psWkt').value,arah:$('#psArah').value,alasan:$('#psAlasan').value}};
   ['#psTgl','#psWkt','#psArah','#psAlasan'].forEach(k=>$(k).oninput=psAmbil);
   $('#psLihat').onclick=async()=>{
@@ -937,6 +956,19 @@ function nilai(rows){
 const persen=v=>v===null?'-':v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%';
 const barisOpn=t=>t.items.map(i=>({t,i}));
 /* Selisih opname yang masih tersisa (sesudah penyesuaian sebelumnya) pada tanggal & waktu tertentu */
+function riwayatOpnameBaris(){
+  const g=new Map();
+  for(const t of D.trx){if(t.batal||t.jenis!=='opname'||!t.tipe_opname||t.tipe_opname==='Cek')continue;
+    const k=t.tanggal+'|'+(t.waktu||'Closing'),v=g.get(k)||{tg:t.tanggal,wk:t.waktu||'Closing',jenis:new Set(),brg:new Set(),n:0};
+    v.jenis.add(t.tipe_opname);t.items.forEach(i=>v.brg.add(i.barang_id+'|'+i.lokasi));v.n++;g.set(k,v)}
+  const l=[...g.values()].sort((a,c)=>c.tg.localeCompare(a.tg)||(c.wk==='Closing')-(a.wk==='Closing')).slice(0,20);
+  return tabel(['Tanggal','Waktu','Jenis','Barang dihitung','Selisih belum disesuaikan','Status',''],l.map(v=>{
+    const s=selisihOpname(D,v.tg,v.wk,'semua'),mn=s.filter(x=>x.i.delta<0).length,pl=s.length-mn,key=v.tg+'|'+v.wk;
+    return `<tr data-psr="${key}"><td>${v.tg}</td><td>${v.wk}</td><td>${esc([...v.jenis].join(' + '))}</td><td class="num">${v.brg.size}</td>
+    <td>${s.length?`<b>${s.length} barang</b><div class="mut">minus ${mn} · plus ${pl}</div>`:'<span class="mut">—</span>'}</td>
+    <td class="${s.length?'amb':'grn'}">${s.length?'Ada selisih':'Beres'}</td>
+    <td>${s.length?`<button type="button" data-ps="${key}">Pilih</button>`:''}</td></tr>`}));
+}
 function selisihOpname(d,tanggal,waktu,arah='semua'){
   const m=new Map();
   [...d.trx].filter(t=>!t.batal&&t.jenis==='opname'&&t.tipe_opname!=='Cek'&&t.tanggal===tanggal&&(t.waktu||'Closing')===waktu).sort((a,b)=>String(a.dibuat).localeCompare(String(b.dibuat)))
@@ -1003,17 +1035,18 @@ function detailTrx(id,sorot){
 const klikTrx=()=>$$('tr[data-t]').forEach(r=>r.onclick=e=>{if(e.target.closest('button,a'))return;detailTrx(r.dataset.t,r.dataset.b)});
 function kombi(lb,vm,vk,vs,cM,cK,cS){
   const W=760,H=210,L=44,R=44,Tp=12,Bt=26,n=lb.length,pw=W-L-R,ph=H-Tp-Bt;
-  const sb=nice((Math.max(0,...vm,...vk)||1)/4),mb=sb*4,ss=nice((Math.max(0,...vs)||1)/4),ms=ss*4;
-  const yb=v=>Tp+ph*(1-v/mb),ys=v=>Tp+ph*(1-v/ms),sl=pw/Math.max(n,1),bw=Math.max(2,Math.min(18,sl*0.32)),cx=i=>L+sl*(i+.5);
+  const mxV=Math.max(0,...vs),mnV=Math.min(0,...vs),ss=nice((Math.max(mxV,-mnV,1e-9)||1)/4),nb=Math.ceil(-mnV/ss-1e-9),tot=4+nb;
+  const sb=nice((Math.max(0,...vm,...vk)||1)/4);
+  const yz=v=>Tp+ph*(1-(v+nb)/tot),yb=v=>yz(v/sb),ys=v=>yz(v/ss),sl=pw/Math.max(n,1),bw=Math.max(2,Math.min(18,sl*0.32)),cx=i=>L+sl*(i+.5);
   let g=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:900px;height:auto;max-height:240px;display:block" role="img" aria-label="Masuk, keluar dan sisa stok" font-family="Inter,sans-serif" font-size="10">`;
-  for(let k=0;k<=4;k++){const yy=yb(sb*k).toFixed(1);
-    g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="#e6ddd3"/><text x="${L-5}" y="${(+yy+3).toFixed(1)}" text-anchor="end" fill="#66605a">${fmt(r3(sb*k))}</text><text x="${W-R+5}" y="${(+yy+3).toFixed(1)}" fill="${cS}">${fmt(r3(ss*k))}</text>`}
+  for(let k=-nb;k<=4;k++){const yy=yz(k).toFixed(1),nol=k===0;
+    g+=`<line x1="${L}" x2="${W-R}" y1="${yy}" y2="${yy}" stroke="${nol?'#8a7f74':'#e6ddd3'}"${nol?' stroke-width="1.2"':''}/><text x="${L-5}" y="${(+yy+3).toFixed(1)}" text-anchor="end" fill="#66605a">${k<0?'':fmt(r3(sb*k))}</text><text x="${W-R+5}" y="${(+yy+3).toFixed(1)}" fill="${cS}">${fmt(r3(ss*k))}</text>`}
   const lg=Math.max(1,Math.ceil(n/12));
   lb.forEach((k,i)=>{if(i%lg===0)g+=`<text x="${cx(i).toFixed(1)}" y="${H-9}" text-anchor="middle" fill="#66605a">${esc(k)}</text>`});
   vm.forEach((v,i)=>{if(v>0)g+=`<rect x="${(cx(i)-bw-.5).toFixed(1)}" y="${yb(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(yb(0)-yb(v)).toFixed(1)}" rx="1.5" fill="${cM}"><title>Masuk ${fmt(v)}</title></rect>`});
   vk.forEach((v,i)=>{if(v>0)g+=`<rect x="${(cx(i)+.5).toFixed(1)}" y="${yb(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(yb(0)-yb(v)).toFixed(1)}" rx="1.5" fill="${cK}"><title>Keluar ${fmt(v)}</title></rect>`});
   g+=`<polyline points="${vs.map((v,i)=>cx(i).toFixed(1)+','+ys(v).toFixed(1)).join(' ')}" fill="none" stroke="${cS}" stroke-width="2" stroke-linejoin="round"/>`;
-  if(n<=31)vs.forEach((v,i)=>g+=`<circle cx="${cx(i).toFixed(1)}" cy="${ys(v).toFixed(1)}" r="2.2" fill="${cS}"><title>Sisa ${fmt(v)}</title></circle>`);
+  if(n<=31)vs.forEach((v,i)=>g+=`<circle cx="${cx(i).toFixed(1)}" cy="${ys(v).toFixed(1)}" r="2.2" fill="${v<0?cK:cS}"><title>Sisa ${fmt(v)}</title></circle>`);
   return g+'</svg>';
 }
 function riwayatBarang(id){
@@ -1099,7 +1132,8 @@ function riwayatBarang(id){
       const pg=!g&&!x.t.batal&&sal[x.t.id]?LOK.map(l=>l.replace('Gudang ','')+' '+fmt(sal[x.t.id][l])).join(' · '):'';
       return `<tr class="klik ${x.t.batal?'batal':''}" data-t="${x.t.id}" data-b="${id}" title="Klik untuk detail transaksi"><td>${x.t.tanggal}${x.t.jam?`<div class="mut">${String(x.t.jam).slice(0,5)}</div>`:''}</td><td>${esc(x.t.nomor)}<div class="mut">${NAMA[x.t.jenis]}</div></td><td class="num">${esc(jumlah(x))}</td><td>${x.i.lokasi}</td><td>${esc(pihak(x.t))}</td><td class="num">${sd===null?'—':`<b>${esc(fmt(sd))}</b> ${esc(dsr)}${b.satuan.length?`<div class="mut">${esc(pecah(b,sd))}</div>`:''}${pg?`<div class="mut">${esc(pg)}</div>`:''}`}</td><td class="mut">${esc([x.t.no_nota&&'Nota '+x.t.no_nota,x.t.catatan,x.i.rincian,x.t.batal&&'BATAL: '+x.t.alasan_batal].filter(Boolean).join(' · '))}</td></tr>`}));
     const isi=o.querySelector('#rbIsi');
-    isi.innerHTML=`<p class="sub">${esc(b.kode)} · Stok sekarang: <b>${esc(fmt(stok(id)))} ${esc(dsr)}</b> (${esc(LOK.map(l=>l.replace('Gudang ','')+' '+fmt(stok(id,l))).join(' · '))}) · ${semua.length} transaksi</p>
+    const km=periodeMinus().get(id)||[];
+    isi.innerHTML=`${km.length?`<div class="card" style="background:#fff4e5;border:1px solid #e0b44c;margin-bottom:10px"><b>⚠ Saldo barang ini pernah minus</b> (${km.length} periode). Biasanya karena barang masuk tidak pernah dicatat.<div class="row" style="margin-top:6px"><button type="button" id="kmBtn">Koreksi saldo minus</button></div></div>`:''}<p class="sub">${esc(b.kode)} · Stok sekarang: <b>${esc(fmt(stok(id)))} ${esc(dsr)}</b> (${esc(LOK.map(l=>l.replace('Gudang ','')+' '+fmt(stok(id,l))).join(' · '))}) · ${semua.length} transaksi</p>
     <div class="bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px">
       <label>Dari<input type="date" id="rbDari" value="${st.dari}"></label>
       <label>Sampai<input type="date" id="rbSmp" value="${st.sampai}"></label>
@@ -1118,6 +1152,7 @@ function riwayatBarang(id){
       if(q==='7'){st.dari=geser(h,-6);st.sampai=h}else if(q==='30'){st.dari=geser(h,-29);st.sampai=h}
       else if(q==='bln'){st.dari=h.slice(0,8)+'01';st.sampai=h}else{st.dari=awalSemua;st.sampai=h}draw()});
     klikTrx();
+    const kb=isi.querySelector('#kmBtn');if(kb)kb.onclick=()=>previewMinus(km,'Koreksi saldo minus: '+b.nama);
   }
   draw();
 }
@@ -1284,6 +1319,34 @@ function halPerkiraan(m){
   $('#leadH').onchange=e=>{store.set('wms_lead',Math.max(0,+e.target.value||0));gambar()};
   $('#csvP').onclick=()=>{const rows=hitung();csv('perkiraan_sisa_hari_'+today()+'.csv',[['SKU','Barang','Satuan terkecil','Stok','Laju per hari','Buffer','Hari aman','Tarik terakhir','Hari sejak tarik','Jarak biasa (hari)','Perkiraan tarik','Jumlah penarikan','Jendela (hari)','Keyakinan','Status'],...rows.map(r=>[r.b.kode,r.b.nama,r.b.satuan_dasar,r.stok,r.laju===null?'':r3(r.laju),r.buffer??'',r.aman===null?'':Math.floor(r.aman),r.lastK,r.hSejak??'',r.P===null?'':Math.round(r.P*10)/10,r.Z===null?'':r3(r.Z),r.n,r.w,r.yakin,r.status])])};
   gambar();
+}
+
+/* ---------- KOREKSI SALDO MINUS ---------- */
+function periodeMinus(){
+  /* kembalikan Map barang_id -> [{barang_id,lokasi,tanggal,waktu,jumlah}] untuk saldo yang pernah di bawah 0 */
+  const per=new Map();
+  const urut=D.trx.filter(t=>!t.batal).map(t=>[posKey(t),t]).sort((a,c)=>bandingKey(a[0],c[0]));
+  const opnPagi=new Set(D.trx.filter(t=>!t.batal&&t.jenis==='opname'&&(t.waktu||'Closing')==='Pagi').map(t=>t.tanggal));
+  const st=new Map(),hasil=new Map();
+  const tutup=(id,lok,sg)=>{if(sg&&sg.first&&sg.min<-0.0005){const l=hasil.get(id)||[];l.push({barang_id:id,lokasi:lok,tanggal:sg.first,waktu:opnPagi.has(sg.first)?'Closing':'Pagi',jumlah:r3(-sg.min)});hasil.set(id,l)}};
+  for(const [,t] of urut)for(const i of t.items){const k=i.barang_id+'|'+i.lokasi;let sg=st.get(k);if(!sg){sg={bal:0,min:0,first:null};st.set(k,sg)}
+    if(t.jenis==='opname'){tutup(i.barang_id,i.lokasi,sg);sg.bal=i.qty;sg.min=0;sg.first=null}
+    else{sg.bal=r3(sg.bal+i.delta);if(sg.bal<sg.min)sg.min=sg.bal;if(sg.bal<-0.0005&&!sg.first)sg.first=t.tanggal}}
+  for(const [k,sg] of st){const [id,lok]=k.split('|');tutup(id,lok,sg)}
+  return hasil;
+}
+function previewMinus(items,judul){
+  const o=popup(judul||'Koreksi saldo minus',`<p class="sub">Untuk periode saldo barang di bawah 0, aplikasi membuat <b>Penyesuaian Stok</b> bertanda "Masuk tidak tercatat (koreksi saldo minus)" pada tanggal saldo mulai minus, sebesar kekurangan terbesarnya. Stok hari ini tidak berubah. Bisa dibatalkan di Riwayat Transaksi.</p>
+    ${tabelU(['Barang','Gudang','Tanggal','Koreksi'],items.map(e=>{const b=B(e.barang_id);return `<tr><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td><td>${e.lokasi.replace('Gudang ','')}</td><td>${e.tanggal}<div class="mut">${e.waktu==='Pagi'?'sebelum transaksi hari itu':'akhir hari (ada opname pagi)'}</div></td><td class="num">+${esc(fmt(e.jumlah))} ${esc(b.satuan_dasar)}</td></tr>`}))}`,
+    '<button type="button" class="p" id="kmOk">Buat koreksi</button>');
+  o.querySelector('#kmOk').onclick=()=>aksi(()=>api().koreksiMinus({items}),'Koreksi saldo minus dibuat',()=>$$('.ovl').forEach(x=>x.remove()));
+}
+function panelMinus(){
+  const hs=periodeMinus(),l=[...hs.entries()].map(([id,x])=>({b:B(id),x})).filter(r=>r.b).sort((a,c)=>a.x[0].tanggal.localeCompare(c.x[0].tanggal)||urutKode(a.b,c.b));
+  return l.length?`<p class="sub">${l.length} barang punya riwayat saldo minus (biasanya karena barang masuk tidak pernah dicatat). Centang barang yang mau dikoreksi.</p>
+  <label class="noprint" style="display:inline-flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="kmSemua" checked style="width:16px;height:16px;flex:none"> Pilih semua</label>
+  ${tabelU(['','Barang','Minus mulai','Periode','Total koreksi'],l.map(r=>`<tr><td><input type="checkbox" data-km="${r.b.id}" checked style="width:16px;height:16px;flex:none"></td><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${r.x[0].tanggal}</td><td>${r.x.length}</td><td class="num">+${esc(fmt(r3(r.x.reduce((a,e)=>a+e.jumlah,0))))} ${esc(r.b.satuan_dasar)}</td></tr>`))}
+  <div class="row"><button class="p" id="kmLihat">Lihat pratinjau &amp; koreksi yang dipilih</button></div>`:'<p class="mut">Tidak ada barang dengan riwayat saldo minus. 👍</p>';
 }
 
 /* ---------- PERGERAKAN BARANG ---------- */
