@@ -877,7 +877,8 @@ function halOpname(m){
     <label>Yang disesuaikan<select id="psArah">${opt([['semua','Semua selisih'],['minus','Hanya minus'],['plus','Hanya plus']],ps.arah)}</select></label>
     <label>Alasan (wajib)<input id="psAlasan" value="${esc(ps.alasan)}" placeholder="mis. catatan masuk/keluar belum lengkap"></label></div>
     <div class="row"><button id="psLihat">🔎 Lihat selisih &amp; buat penyesuaian</button></div>
-    <div class="sub2" style="margin-top:14px">Riwayat stok opname <span class="mut">(klik "Pilih" untuk mengisi tanggal &amp; waktu di atas)</span></div>${riwayatOpnameBaris()}</div></div>`;
+    <div class="sub2" style="margin-top:14px">Riwayat stok opname <span class="mut">(klik "Pilih" untuk mengisi tanggal &amp; waktu di atas)</span></div>
+    <div class="row noprint" style="align-items:flex-end;margin:6px 0"><label>Dari tanggal<input type="date" id="rwoD" value="${rwo.dari}"></label><label>Sampai tanggal<input type="date" id="rwoS" value="${rwo.sampai}"></label><button type="button" id="rwoR">Reset</button></div><div id="rwoT">${riwayatOpnameBaris()}</div></div></div>`;
   const saring=()=>{let tampil=0;
     $$('.baris').forEach((el,n)=>{const r=opn.items[n],b=B(r.barang_id);
       const ok=lolos(b,{...FKOSONG,q:fOpn.q,jenis:fOpn.jenis})&&(!fOpn.gudang||r.lokasi===fOpn.gudang)&&(!fOpn.isi||(fOpn.isi==='sudah')===terisi(r));
@@ -897,11 +898,18 @@ function halOpname(m){
   $$('[data-del]').forEach(b=>b.onclick=()=>{opn.items.splice(+b.dataset.del,1);simpanDraf();render()});
   $('#psT1').onclick=()=>{$('#psP1').hidden=false;$('#psP2').hidden=true;$('#psT1').classList.add('p');$('#psT2').classList.remove('p')};
   $('#psT2').onclick=()=>{$('#psP1').hidden=true;$('#psP2').hidden=false;$('#psT2').classList.add('p');$('#psT1').classList.remove('p')};
-  const kmAll=$('#kmSemua');if(kmAll)kmAll.onchange=()=>$$('[data-km]').forEach(c=>c.checked=kmAll.checked);
-  const kmL=$('#kmLihat');if(kmL)kmL.onclick=()=>{const pilih=new Set($$('[data-km]:checked').map(c=>c.dataset.km));if(!pilih.size)return toast('Pilih minimal satu barang',true);
-    const hs=periodeMinus();previewMinus([...hs.entries()].filter(([id])=>pilih.has(id)).flatMap(([,x])=>x),'Koreksi saldo minus ('+pilih.size+' barang)')};
-  $$('[data-ps]').forEach(bt=>bt.onclick=()=>{const [tg,wk]=bt.dataset.ps.split('|');$('#psTgl').value=tg;$('#psWkt').value=wk;psAmbil();
+  const kmJml=()=>{const e=$('#kmJml');if(e)e.textContent=kmPilih.size+' barang dipilih';const sa=$('#kmSemua');if(sa){const v=barisMinus();sa.checked=v.length>0&&v.every(r=>kmPilih.has(r.b.id))}};
+  const kmPasang=()=>{$$('[data-km]').forEach(c=>c.onchange=()=>{c.checked?kmPilih.add(c.dataset.km):kmPilih.delete(c.dataset.km);kmJml()});kmJml()};
+  const kmUlang=()=>{kmF={cari:$('#kmCari').value,jenis:$('#kmJ').value,kategori:$('#kmK').value};$('#kmTbl').innerHTML=tabelMinus();kmPasang()};
+  if($('#kmCari')){$('#kmCari').oninput=kmUlang;$('#kmJ').onchange=kmUlang;$('#kmK').onchange=kmUlang;
+    $('#kmSemua').onchange=e=>{barisMinus().forEach(r=>e.target.checked?kmPilih.add(r.b.id):kmPilih.delete(r.b.id));$('#kmTbl').innerHTML=tabelMinus();kmPasang()};kmPasang()}
+  const kmL=$('#kmLihat');if(kmL)kmL.onclick=()=>{if(!kmPilih.size)return toast('Pilih minimal satu barang',true);
+    const hs=periodeMinus();previewMinus([...hs.entries()].filter(([id])=>kmPilih.has(id)).flatMap(([,x])=>x),'Koreksi saldo minus ('+kmPilih.size+' barang)')};
+  const pasangPs=()=>$$('[data-ps]').forEach(bt=>bt.onclick=()=>{const [tg,wk]=bt.dataset.ps.split('|');$('#psTgl').value=tg;$('#psWkt').value=wk;psAmbil();
     $$('tr[data-psr]').forEach(r=>r.classList.toggle('sorot',r.dataset.psr===bt.dataset.ps));$('#psAlasan').focus();$('#psAlasan').scrollIntoView({block:'center',behavior:'smooth'})});
+  pasangPs();
+  const rwoUlang=()=>{rwo={dari:$('#rwoD').value,sampai:$('#rwoS').value};$('#rwoT').innerHTML=riwayatOpnameBaris();pasangPs()};
+  $('#rwoD').onchange=rwoUlang;$('#rwoS').onchange=rwoUlang;$('#rwoR').onclick=()=>{$('#rwoD').value='';$('#rwoS').value='';rwoUlang()};
   const psAmbil=()=>{ps={tanggal:$('#psTgl').value,waktu:$('#psWkt').value,arah:$('#psArah').value,alasan:$('#psAlasan').value}};
   ['#psTgl','#psWkt','#psArah','#psAlasan'].forEach(k=>$(k).oninput=psAmbil);
   $('#psLihat').onclick=async()=>{
@@ -956,12 +964,13 @@ function nilai(rows){
 const persen=v=>v===null?'-':v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%';
 const barisOpn=t=>t.items.map(i=>({t,i}));
 /* Selisih opname yang masih tersisa (sesudah penyesuaian sebelumnya) pada tanggal & waktu tertentu */
+let rwo={dari:'',sampai:''};
 function riwayatOpnameBaris(){
   const g=new Map();
   for(const t of D.trx){if(t.batal||t.jenis!=='opname'||!t.tipe_opname||t.tipe_opname==='Cek')continue;
     const k=t.tanggal+'|'+(t.waktu||'Closing'),v=g.get(k)||{tg:t.tanggal,wk:t.waktu||'Closing',jenis:new Set(),brg:new Set(),n:0};
     v.jenis.add(t.tipe_opname);t.items.forEach(i=>v.brg.add(i.barang_id+'|'+i.lokasi));v.n++;g.set(k,v)}
-  const l=[...g.values()].sort((a,c)=>c.tg.localeCompare(a.tg)||(c.wk==='Closing')-(a.wk==='Closing')).slice(0,20);
+  const l=[...g.values()].filter(v=>(!rwo.dari||v.tg>=rwo.dari)&&(!rwo.sampai||v.tg<=rwo.sampai)).sort((a,c)=>c.tg.localeCompare(a.tg)||(c.wk==='Closing')-(a.wk==='Closing')).slice(0,(rwo.dari||rwo.sampai)?500:20);
   return tabel(['Tanggal','Waktu','Jenis','Barang dihitung','Selisih belum disesuaikan','Status',''],l.map(v=>{
     const s=selisihOpname(D,v.tg,v.wk,'semua'),mn=s.filter(x=>x.i.delta<0).length,pl=s.length-mn,key=v.tg+'|'+v.wk;
     return `<tr data-psr="${key}"><td>${v.tg}</td><td>${v.wk}</td><td>${esc([...v.jenis].join(' + '))}</td><td class="num">${v.brg.size}</td>
@@ -1341,12 +1350,26 @@ function previewMinus(items,judul){
     '<button type="button" class="p" id="kmOk">Buat koreksi</button>');
   o.querySelector('#kmOk').onclick=()=>aksi(()=>api().koreksiMinus({items}),'Koreksi saldo minus dibuat',()=>$$('.ovl').forEach(x=>x.remove()));
 }
+let kmF={jenis:'',kategori:'',cari:''},kmPilih=new Set();
+function barisMinus(){
+  const hs=periodeMinus();
+  return [...hs.entries()].map(([id,x])=>({b:B(id),x})).filter(r=>r.b&&(!kmF.jenis||r.b.jenis===kmF.jenis)&&(!kmF.kategori||r.b.kategori===kmF.kategori)&&(!kmF.cari||(r.b.nama+' '+r.b.kode).toLowerCase().includes(kmF.cari.toLowerCase())))
+    .sort((a,c)=>a.x[0].tanggal.localeCompare(c.x[0].tanggal)||urutKode(a.b,c.b));
+}
+function tabelMinus(){
+  const l=barisMinus();
+  if(!l.length)return '<p class="mut">Tidak ada barang yang cocok dengan filter.</p>';
+  return tabelU(['','Barang','Minus mulai','Periode','Total koreksi'],l.map(r=>`<tr><td><input type="checkbox" data-km="${r.b.id}" ${kmPilih.has(r.b.id)?'checked':''} style="width:16px;height:16px;flex:none"></td><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${r.x[0].tanggal}</td><td>${r.x.length}</td><td class="num">+${esc(fmt(r3(r.x.reduce((a,e)=>a+e.jumlah,0))))} ${esc(r.b.satuan_dasar)}</td></tr>`));
+}
 function panelMinus(){
-  const hs=periodeMinus(),l=[...hs.entries()].map(([id,x])=>({b:B(id),x})).filter(r=>r.b).sort((a,c)=>a.x[0].tanggal.localeCompare(c.x[0].tanggal)||urutKode(a.b,c.b));
-  return l.length?`<p class="sub">${l.length} barang punya riwayat saldo minus (biasanya karena barang masuk tidak pernah dicatat). Centang barang yang mau dikoreksi.</p>
-  <label class="noprint" style="display:inline-flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="kmSemua" checked style="width:16px;height:16px;flex:none"> Pilih semua</label>
-  ${tabelU(['','Barang','Minus mulai','Periode','Total koreksi'],l.map(r=>`<tr><td><input type="checkbox" data-km="${r.b.id}" checked style="width:16px;height:16px;flex:none"></td><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${r.x[0].tanggal}</td><td>${r.x.length}</td><td class="num">+${esc(fmt(r3(r.x.reduce((a,e)=>a+e.jumlah,0))))} ${esc(r.b.satuan_dasar)}</td></tr>`))}
-  <div class="row"><button class="p" id="kmLihat">Lihat pratinjau &amp; koreksi yang dipilih</button></div>`:'<p class="mut">Tidak ada barang dengan riwayat saldo minus. 👍</p>';
+  const n=periodeMinus().size;
+  if(!n)return '<p class="mut">Tidak ada barang dengan riwayat saldo minus. 👍</p>';
+  return `<p class="sub">${n} barang punya riwayat saldo minus (biasanya karena barang masuk tidak pernah dicatat). Pakai filter, centang barang yang mau dikoreksi, lalu lihat pratinjau.</p>
+  <div class="row noprint" style="align-items:flex-end;margin-bottom:6px"><label>Cari<input id="kmCari" placeholder="Nama / SKU" value="${esc(kmF.cari)}"></label>
+   <label>Tipe<select id="kmJ">${opt(JENIS,kmF.jenis,'Semua tipe')}</select></label><label>Kategori<select id="kmK">${opt(KATS(),kmF.kategori,'Semua kategori')}</select></label></div>
+  <div class="row noprint" style="align-items:center;margin-bottom:6px"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="kmSemua" style="width:16px;height:16px;flex:none"> Pilih semua (yang tampil)</label><span class="mut" id="kmJml"></span></div>
+  <div id="kmTbl">${tabelMinus()}</div>
+  <div class="row"><button class="p" id="kmLihat">Lihat pratinjau &amp; koreksi yang dipilih</button></div>`;
 }
 
 /* ---------- PERGERAKAN BARANG ---------- */
@@ -1532,7 +1555,7 @@ const tglId=d=>{const[y,m,t]=d.split('-');return `${t} ${BLN[+m-1]} ${y}`};
 const geser=(d,n)=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
 const akhirBulan=b=>{const[y,m]=b.split('-').map(Number);return b+'-'+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0')};
 const statusOpn=i=>!i.delta?(i.sesuai?'Disesuaikan':'Cocok'):i.putih?'Diputihkan':i.delta<0?'Minus':'Plus';
-let lap={tipe:'bulanan',dari:today().slice(0,8)+'01',sampai:today(),bulan:today().slice(0,7),divisi:'',sumber:'',jb:'',gudang:'',barang:'',kondisi:'',n:10,frmJenis:'',frmBaris:25,frmBarisRt:10,trmAsal:'',trmBaris:10,grafik:true,tren:true,sat:'campur',tabelTgl:true,rekap:true,rinci:false,pembuat:store.get('wms_pembuat')||'',nomor:''};
+let lap={tipe:'bulanan',dari:today().slice(0,8)+'01',sampai:today(),bulan:today().slice(0,7),divisi:'',divs:[],sumber:'',jb:'',gudang:'',barang:'',kondisi:'',n:10,frmJenis:'',frmBaris:25,frmBarisRt:10,trmAsal:'',trmBaris:10,grafik:true,tren:true,sat:'campur',tabelTgl:true,rekap:true,rinci:false,pembuat:store.get('wms_pembuat')||'',nomor:''};
 const periodeLap=L=>L.tipe==='bulanan'?{dari:L.bulan+'-01',sampai:akhirBulan(L.bulan)}:{dari:L.dari,sampai:L.sampai};
 const periodeTeks=L=>{if(L.tipe==='stok')return 'Posisi stok per '+tglId(today());if(L.tipe==='bulanan')return BLN_PJG[+L.bulan.slice(5)-1]+' '+L.bulan.slice(0,4);const p=periodeLap(L);return p.dari===p.sampai?tglId(p.dari):tglId(p.dari)+' – '+tglId(p.sampai)};
 const bulanNomor=L=>(L.tipe==='stok'?today():periodeLap(L).sampai).slice(0,7);
@@ -1544,7 +1567,7 @@ const JT={pakai:['keluar'],terima:['masuk'],semua:['masuk','keluar','pindah','op
 const tipeS=t=>D.sumber.find(x=>x.id===t.sumber_id)?.tipe;
 function lapBaris(L,jenis){
   const p=periodeLap(L),asalF={supplier:'Supplier',produksi:'PH',retail:'Retail'}[L.tipe]||'',F=L.tipe==='bulanan'?{divisi:'',sumber:'',jb:'',gudang:'',barang:''}:L;
-  return D.trx.filter(t=>!t.batal&&t.tanggal>=p.dari&&t.tanggal<=p.sampai&&jenis.includes(t.jenis)&&(!F.divisi||t.divisi_id===F.divisi)&&(!F.sumber||t.sumber_id===F.sumber)&&(!asalF||tipeS(t)===asalF))
+  return D.trx.filter(t=>!t.batal&&t.tanggal>=p.dari&&t.tanggal<=p.sampai&&jenis.includes(t.jenis)&&(!F.divisi||t.divisi_id===F.divisi)&&(!(F.divs&&F.divs.length)||F.divs.includes(t.divisi_id))&&(!F.sumber||t.sumber_id===F.sumber)&&(!asalF||tipeS(t)===asalF))
     .sort((a,b)=>a.tanggal.localeCompare(b.tanggal)||a.dibuat.localeCompare(b.dibuat))
     .flatMap(t=>t.items.filter(i=>B(i.barang_id).aktif&&(!F.gudang||i.lokasi===F.gudang)&&(!F.barang||i.barang_id===F.barang)&&(!F.jb||B(i.barang_id).jenis===F.jb)).map(i=>({t,i,b:B(i.barang_id)})));
 }
@@ -1595,7 +1618,7 @@ function lapTren(L,jenisP,rowsP){
   h+=lapT([['No','c'],['SKU'],['Barang'],['Frekuensi (kali)','r'],['Total '+jenisP,'r'],['Stok saat ini','r']],top.map((v,n)=>[n+1,v.b.kode,v.b.nama,fmt(v.kali),pecah(v.b,v.tot),pecah(v.b,stok(v.b.id))]));
   if(L.tren&&top.length){
     const seri=(bid,jn,pr)=>{const m=new Map(lb.map(k=>[k,0]));D.trx.forEach(t=>{if(t.batal||t.jenis!==jn||t.tanggal<p.dari||t.tanggal>p.sampai)return;
-      if(pr&&((L.divisi&&t.divisi_id!==L.divisi)||(L.sumber&&t.sumber_id!==L.sumber)))return;
+      if(pr&&((L.divisi&&t.divisi_id!==L.divisi)||(L.divs&&L.divs.length&&!L.divs.includes(t.divisi_id))||(L.sumber&&t.sumber_id!==L.sumber)))return;
       t.items.forEach(i=>{if(i.barang_id!==bid||(pr&&L.gudang&&i.lokasi!==L.gudang))return;const k=bucketKey(t.tanggal,mode);m.set(k,r3((m.get(k)||0)+Math.abs(i.delta)))})});return lb.map(k=>m.get(k))};
     h+=lapSub('Grafik tren per barang')+`<div class="tg">${top.map((v,n)=>{
       const a=seri(v.b.id,jenisP,true),c=seri(v.b.id,lawan,false),u=unitTampil(v.b,Math.max(...a,...c)),f=x=>x.map(z=>r3(z/u.isi));
@@ -1640,7 +1663,7 @@ function lapStok(L){
 }
 function teksFilter(L){
   if(L.tipe==='bulanan')return 'Seluruh data pada bulan terpilih';if(L.tipe==='opname')return 'Seluruh opname pada periode';
-  const f=[];if(L.divisi)f.push('Divisi: '+nm('divisi',L.divisi));if(L.sumber)f.push('Supplier/PH: '+nm('sumber',L.sumber));if(L.jb)f.push('Jenis barang: '+L.jb);if(L.gudang)f.push('Gudang: '+L.gudang);if(L.barang)f.push('Barang: '+B(L.barang).nama);if(L.kondisi)f.push('Kondisi: '+{ada:'Ada stok',kosong:'Stok kosong',menipis:'Menipis'}[L.kondisi]);
+  const f=[];if(L.divisi)f.push('Divisi: '+nm('divisi',L.divisi));if(L.divs&&L.divs.length)f.push('Divisi: '+L.divs.map(x=>nm('divisi',x)).join(', '));if(L.sumber)f.push('Supplier/PH: '+nm('sumber',L.sumber));if(L.jb)f.push('Jenis barang: '+L.jb);if(L.gudang)f.push('Gudang: '+L.gudang);if(L.barang)f.push('Barang: '+B(L.barang).nama);if(L.kondisi)f.push('Kondisi: '+{ada:'Ada stok',kosong:'Stok kosong',menipis:'Menipis'}[L.kondisi]);
   return f.join(' · ')||'Tanpa filter tambahan';
 }
 const KOLOM_CSV=['Tanggal','Nomor','Jenis','SKU','Barang','Qty','Satuan','Perubahan stok','Satuan terkecil','Gudang','Supplier/PH','Divisi','Penerima','No Nota','Catatan'];
@@ -1751,7 +1774,8 @@ function laporan(m){
     ${sel('tipe','Jenis laporan',TIPE_LAP)}
     ${T==='bulanan'?`<label>Bulan<input type="month" data-l="bulan" value="${L.bulan}"></label>`:''}
     ${rentang?`<label>Dari tanggal<input type="date" data-l="dari" value="${L.dari}"></label><label>Sampai tanggal<input type="date" data-l="sampai" value="${L.sampai}"></label>`:''}
-    ${ada(['pakai','semua','divisi'])?sel('divisi','Divisi',D.divisi.map(x=>[x.id,x.nama]),'Semua divisi'):''}
+    ${ada(['divisi'])?sel('divisi','Divisi',D.divisi.map(x=>[x.id,x.nama]),'Semua divisi'):''}
+    ${ada(['pakai','semua'])?`<div style="grid-column:1/-1"><div class="mut" style="margin-bottom:4px">Divisi <b>(${L.divs.length?L.divs.length+' dipilih':'semua divisi'})</b> — tidak ada yang dicentang berarti semua divisi</div><div class="row" style="align-items:center;gap:6px 14px">${D.divisi.map(x=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-dv="${x.id}" ${L.divs.includes(x.id)?'checked':''} style="width:16px;height:16px;flex:none"> ${esc(x.nama)}</label>`).join('')}<button type="button" id="dvAll">Pilih semua</button><button type="button" id="dvNone">Kosongkan</button></div></div>`:''}
     ${ada(['supplier','produksi','retail'])?sel('sumber',{produksi:'Unit Production House',retail:'Supplier retail'}[T]||'Supplier',D.sumber.filter(x=>x.tipe==={supplier:'Supplier',produksi:'PH',retail:'Retail'}[T]).map(x=>[x.id,x.nama]),'Semua'):''}${ada(['semua'])?sel('sumber','Supplier / PH',D.sumber.map(x=>[x.id,x.nama+' ('+x.tipe+')']),'Semua'):''}
     ${ada(['pakai','supplier','produksi','retail','semua','stok'])?sel('jb','Jenis barang',JENIS,'Semua jenis')+sel('gudang','Gudang',LOK,'Semua gudang')+sel('barang','Barang tertentu',[...D.barang].sort(urutKode).map(b=>[b.id,b.kode+' · '+b.nama]),'Semua barang'):''}
     ${T==='form'?sel('frmJenis','Jenis form',JENIS,'Semua jenis (satu lembar per jenis)')+sel('divisi','Divisi (kosongkan bila satu lembar dipakai banyak divisi)',D.divisi.filter(x=>x.aktif).map(x=>[x.id,x.nama]),'Kosong (kolom Divisi diisi tangan)')+`<label>Jumlah baris per lembar (5–30)<input type="number" data-l="frmBaris" min="5" max="30" step="1" value="${L.frmBaris}"></label><label>Baris form Retail (2 form per lembar, 5–11)<input type="number" data-l="frmBarisRt" min="5" max="11" step="1" value="${L.frmBarisRt}"></label>`:''}
@@ -1763,16 +1787,18 @@ function laporan(m){
   ${rentang?`<div class="row">${[['hari','Hari ini'],['minggu','Minggu ini'],['bulan','Bulan ini'],['mgl','Minggu lalu'],['lalu','Bulan lalu']].map(([k,l])=>`<button data-q="${k}">${l}</button>`).join('')}</div>`:''}
   <div class="row">${ada(['pakai','supplier','produksi','retail','semua','stok','bulanan'])?cb('grafik','Sertakan grafik'):''}${ada(['pakai','supplier','produksi','retail','bulanan'])?cb('rekap','Sertakan rekap per divisi / supplier × barang'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('tren','Sertakan tren per barang'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('tabelTgl','Sertakan tabel jumlah per tanggal'):''}${ada(['pakai','supplier','produksi','retail','semua','bulanan'])?cb('rinci','Sertakan rincian transaksi'):''}</div>
   <div class="grid" style="margin-top:10px;${T==='form'||T==='formterima'?'display:none':''}"><label>Dibuat oleh (nama pembuat)<input id="pembuat" value="${esc(L.pembuat)}" placeholder="Tulis nama Anda"></label><label>Nomor laporan<input id="nomor" value="${esc(L.nomor)}" placeholder="${esc(saranNomor(L))}"></label></div>
-  <div class="row"><button class="g" id="pdf">📄 Unduh PDF</button><button id="csvLap" ${T==='form'||T==='formterima'?'style="display:none"':''}>Unduh CSV (data)</button></div>
+  <div class="row"><button class="g" id="pdf">📄 Unduh PDF</button>${T==='pakai'?'<button id="xlsLap">📊 Export Excel</button>':`<button id="csvLap" ${T==='form'||T==='formterima'?'style="display:none"':''}>Unduh CSV (data)</button>`}</div>
   <p class="mut">Di jendela cetak Chrome: Tujuan <b>Simpan sebagai PDF</b>, matikan <b>Header dan footer</b>, aktifkan <b>Grafik latar belakang</b>. Nomor halaman sudah dibuat otomatis. Nomor laporan berikutnya tersimpan di browser ini.</p></div>
   <p class="mut">Pratinjau (pemenggalan halaman A4 terlihat di PDF):</p></div>
   <div class="kertas${S.kelas?' '+S.kelas:''}" id="kertas">${S.html}</div>`;
   $$('[data-l]').forEach(el=>el.onchange=()=>{const k=el.dataset.l;
     if(el.type==='checkbox')L[k]=el.checked;else if(k==='n'){L.n=Math.min(50,Math.max(10,Math.round(+el.value)||10))}else if(k==='trmBaris'){L.trmBaris=Math.min(12,Math.max(5,Math.round(+el.value)||10))}else if(k==='frmBarisRt'){L.frmBarisRt=Math.min(11,Math.max(5,Math.round(+el.value)||10))}else if(k==='frmBaris'){L.frmBaris=Math.min(30,Math.max(5,Math.round(+el.value)||20))}else{L[k]=el.value;
-      if(k==='tipe'){Object.assign(L,{divisi:'',sumber:'',jb:'',gudang:'',barang:'',kondisi:'',rinci:el.value==='semua'});if(el.value==='divisi'){L.dari=geser(today(),-6);L.sampai=today()}}
+      if(k==='tipe'){Object.assign(L,{divisi:'',divs:[],sumber:'',jb:'',gudang:'',barang:'',kondisi:'',rinci:el.value==='semua'});if(el.value==='divisi'){L.dari=geser(today(),-6);L.sampai=today()}}
       if(k==='dari'&&L.sampai<L.dari)L.sampai=L.dari;if(k==='sampai'&&L.dari>L.sampai)L.dari=L.sampai;
       if(k==='bulan'&&!el.value)L.bulan=today().slice(0,7)}
     render()});
+  $$('[data-dv]').forEach(c=>c.onchange=()=>{L.divs=$$('[data-dv]:checked').map(x=>x.dataset.dv);render()});
+  const dva=$('#dvAll');if(dva){dva.onclick=()=>{L.divs=D.divisi.map(x=>x.id);render()};$('#dvNone').onclick=()=>{L.divs=[];render()}}
   $$('[data-q]').forEach(b=>b.onclick=()=>{const h=today(),bl=h.slice(0,7),d=new Date(h+'T00:00:00Z');
     const r={hari:[h,h],minggu:[geser(h,-(d.getUTCDay()+6)%7),h],bulan:[bl+'-01',h],mgl:(()=>{const k=(d.getUTCDay()+6)%7;return [geser(h,-k-7),geser(h,-k-1)]})(),lalu:(()=>{const x=new Date(Date.UTC(+bl.slice(0,4),+bl.slice(5)-2,1)).toISOString().slice(0,7);return [x+'-01',akhirBulan(x)]})()}[b.dataset.q];
     L.dari=r[0];L.sampai=r[1];render()});
@@ -1781,7 +1807,81 @@ function laporan(m){
   $('#pdf').onclick=()=>{baca();render();const s2=susun(lap),asal=document.title;
     document.title=s2.nomor.replaceAll('/','-')+' '+s2.judul;print();document.title=asal;
     if(!['form','formterima'].includes(lap.tipe))catatNomor(s2.nomor);lap.nomor='';render()};
-  $('#csvLap').onclick=()=>{baca();csv(`${S.judul.replace(/[^\w\- ]+/g,'').trim().replaceAll(' ','_')}_${today()}.csv`,S.csv)};
+  const xl=$('#xlsLap');if(xl)xl.onclick=()=>{baca();try{exportPengeluaran(L)}catch(x){toast(x.message,true)}};
+  const cl=$('#csvLap');if(cl)cl.onclick=()=>{baca();csv(`${S.judul.replace(/[^\w\- ]+/g,'').trim().replaceAll(' ','_')}_${today()}.csv`,S.csv)};
+}
+
+/* ---------- EXPORT EXCEL (.xlsx asli, tanpa pustaka) ---------- */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0};
+function zipSimpan(files){ /* files: [[nama, string]] , tanpa kompresi */
+  const te=new TextEncoder(),bag=[],pus=[];let off=0;const d=new Date(),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1);
+  const w16=(a,v)=>a.push(v&255,(v>>8)&255),w32=(a,v)=>a.push(v&255,(v>>8)&255,(v>>16)&255,(v>>>24)&255);
+  for(const [nama,isi] of files){const nb=te.encode(nama),db=te.encode(isi),c=crc32(db),h=[];
+    w32(h,0x04034b50);w16(h,20);w16(h,0x0800);w16(h,0);w16(h,tm);w16(h,dt);w32(h,c);w32(h,db.length);w32(h,db.length);w16(h,nb.length);w16(h,0);
+    bag.push(Uint8Array.from(h),nb,db);
+    const p=[];w32(p,0x02014b50);w16(p,20);w16(p,20);w16(p,0x0800);w16(p,0);w16(p,tm);w16(p,dt);w32(p,c);w32(p,db.length);w32(p,db.length);w16(p,nb.length);w16(p,0);w16(p,0);w16(p,0);w16(p,0);w32(p,0);w32(p,off);
+    pus.push(Uint8Array.from(p),nb);off+=h.length+nb.length+db.length}
+  let ukPus=0;pus.forEach(x=>ukPus+=x.length);const e=[];w32(e,0x06054b50);w16(e,0);w16(e,0);w16(e,files.length);w16(e,files.length);w32(e,ukPus);w32(e,off);w16(e,0);
+  return new Blob([...bag,...pus,Uint8Array.from(e)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+const xe=v=>String(v??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const xcol=n=>{let s='';for(n++;n>0;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s};
+const xtgl=d=>Math.round((Date.UTC(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8,10))-Date.UTC(1899,11,30))/864e5);
+function xlsxBuat(sheets){
+  /* sheet: {nama,judul:[teks],header:[],rows:[[sel]],lebar:[],total:[sel]}; sel: angka | teks | {d:'yyyy-mm-dd'} | {f,v} */
+  const sel=(v,r,c,gaya)=>{const ref=xcol(c)+r;
+    if(v===null||v===undefined||v==='')return gaya?`<c r="${ref}" s="${gaya}"/>`:'';
+    if(typeof v==='number')return `<c r="${ref}" s="${gaya||4}"><v>${v}</v></c>`;
+    if(v&&v.d)return `<c r="${ref}" s="3"><v>${xtgl(v.d)}</v></c>`;
+    if(v&&v.f)return `<c r="${ref}" s="${gaya||5}"><f>${xe(v.f)}</f><v>${v.v}</v></c>`;
+    return `<c r="${ref}" s="${gaya||0}" t="inlineStr"><is><t xml:space="preserve">${xe(v)}</t></is></c>`};
+  const lembar=sheets.map(sh=>{
+    let r=0,x='';const nk=sh.header.length;
+    sh.judul.forEach((t,k)=>{r++;x+=`<row r="${r}">${sel(t,r,0,k===0?1:6)}</row>`});
+    r++;const hr=r+1;r++;x+=`<row r="${r}" ht="32" customHeight="1">${sh.header.map((h,c)=>sel(h,r,c,2)).join('')}</row>`;
+    sh.rows.forEach(row=>{r++;x+=`<row r="${r}">${row.map((v,c)=>sel(v,r,c)).join('')}</row>`});
+    const akhir=r;
+    if(sh.total){r++;x+=`<row r="${r}">${sh.total.map((v,c)=>sel(v,r,c,typeof v==='number'||(v&&v.f)?7:8)).join('')}</row>`}
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${hr}" topLeftCell="A${hr+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${sh.lebar.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${x}</sheetData>${sh.rows.length?`<autoFilter ref="A${hr}:${xcol(nk-1)}${akhir}"/>`:''}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToHeight="0"/></worksheet>`.replace('<sheetViews>','<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews>');
+  });
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="#,##0.###"/></numFmts>
+<fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF3D251E"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF66605A"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF3D251E"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF1E8DC"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFBBAA99"/></left><right style="thin"><color rgb="FFBBAA99"/></right><top style="thin"><color rgb="FFBBAA99"/></top><bottom style="thin"><color rgb="FFBBAA99"/></bottom><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="4" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="165" fontId="4" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="4" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const nm2=sheets.map(sh=>sh.nama.replace(/[\\\/?*\[\]:]/g,' ').slice(0,31));
+  const files=[
+    ['[Content_Types].xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
+    ['_rels/.rels',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${nm2.map((n,i)=>`<sheet name="${xe(n)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels',`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml',styles],...lembar.map((x,i)=>[`xl/worksheets/sheet${i+1}.xml`,x])];
+  return zipSimpan(files);
+}
+function exportPengeluaran(L){
+  const p=periodeLap(L),rows=lapBaris(L,['keluar']);
+  if(!rows.length)return toast('Tidak ada data pengeluaran pada filter ini',true);
+  const filt=teksFilter(L),kop=[NAMA_USAHA,'Periode: '+periodeTeks(L),'Filter: '+filt,'Dicetak: '+tglId(today())];
+  const sd=new Set(rows.map(x=>x.b.satuan_dasar)),sama=sd.size===1;
+  const r1=rows.map(({t,i,b})=>[{d:t.tanggal},t.nomor,nm('divisi',t.divisi_id),b.kode,b.nama,b.jenis,b.kategori||'',i.lokasi,i.qty,i.satuan,r3(Math.abs(i.delta)),b.satuan_dasar,t.catatan||'']);
+  /* baris data mulai: judul(1+kop) + kosong + header */
+  const mulai=1+kop.length+3,akhir=mulai+r1.length-1;
+  const sh1={nama:'Rincian Pengeluaran',judul:['Laporan Pengeluaran Barang — Rincian',...kop],header:['Tanggal','Nomor','Divisi','SKU','Barang','Tipe','Kategori','Gudang','Jumlah','Satuan','Setara (satuan terkecil)','Satuan terkecil','Catatan'],rows:r1,
+    lebar:[12,20,16,14,34,15,18,15,10,10,14,12,32],
+    total:['Total','','','','','','','','','',sama?{f:`SUBTOTAL(109,K${mulai}:K${akhir})`,v:r3(rows.reduce((a,x)=>a+Math.abs(x.i.delta),0))}:'Satuan campur, tidak dijumlahkan',sama?[...sd][0]:'','']};
+  const m=new Map();
+  rows.forEach(({t,i,b})=>{const v=m.get(b.id)||{b,ts:new Set(),hs:new Set(),tot:0};v.ts.add(t.id);v.hs.add(t.tanggal);v.tot=r3(v.tot+Math.abs(i.delta));m.set(b.id,v)});
+  const rk=[...m.values()].sort((a,c)=>c.hs.size-a.hs.size||c.ts.size-a.ts.size||c.tot-a.tot||urutKode(a.b,c.b));
+  const r2=rk.map((v,n)=>[n+1,v.b.kode,v.b.nama,v.b.jenis,v.b.kategori||'',v.hs.size,v.ts.size,v.tot,v.b.satuan_dasar,pecah(v.b,v.tot),r3(v.tot/v.ts.size),r3(stok(v.b.id,L.gudang||undefined)),pecah(v.b,stok(v.b.id,L.gudang||undefined))]);
+  const sh2={nama:'Barang Paling Sering Keluar',judul:['Barang Paling Sering Keluar'].concat(kop),header:['Peringkat','SKU','Barang','Tipe','Kategori','Hari aktif','Kali diambil','Total keluar (satuan terkecil)','Satuan terkecil','Total keluar (tampil)','Rata-rata per pengambilan','Stok sekarang (satuan terkecil)','Stok sekarang (tampil)'],rows:r2,
+    lebar:[10,14,34,15,18,10,10,16,12,22,16,16,22]};
+  sh2.judul.push('Urutan: hari aktif, lalu kali diambil, lalu total keluar.');
+  const blob=xlsxBuat([sh1,sh2]);
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Pengeluaran_Barang_${p.dari}_sd_${p.sampai}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  toast('File Excel diunduh');
 }
 
 /* ---------- MASTER BARANG ---------- */
