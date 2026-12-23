@@ -1866,12 +1866,12 @@ function exportPengeluaran(L){
   if(!rows.length)return toast('Tidak ada data pengeluaran pada filter ini',true);
   const filt=teksFilter(L),kop=[NAMA_USAHA,'Periode: '+periodeTeks(L),'Filter: '+filt,'Dicetak: '+tglId(today())];
   const sd=new Set(rows.map(x=>x.b.satuan_dasar)),sama=sd.size===1;
-  const r1=rows.map(({t,i,b})=>[{d:t.tanggal},t.nomor,nm('divisi',t.divisi_id),b.kode,b.nama,b.jenis,b.kategori||'',i.lokasi,i.qty,i.satuan,r3(Math.abs(i.delta)),b.satuan_dasar,t.catatan||'']);
+  const r1=rows.map(({t,i,b})=>[{d:t.tanggal},t.nomor,nm('divisi',t.divisi_id),t.penerima||'',b.kode,b.nama,b.jenis,b.kategori||'',i.lokasi,i.qty,i.satuan,r3(Math.abs(i.delta)),b.satuan_dasar,t.catatan||'']);
   /* baris data mulai: judul(1+kop) + kosong + header */
   const mulai=1+kop.length+3,akhir=mulai+r1.length-1;
-  const sh1={nama:'Rincian Pengeluaran',judul:['Laporan Pengeluaran Barang — Rincian',...kop],header:['Tanggal','Nomor','Divisi','SKU','Barang','Tipe','Kategori','Gudang','Jumlah','Satuan','Setara (satuan terkecil)','Satuan terkecil','Catatan'],rows:r1,
-    lebar:[12,20,16,14,34,15,18,15,10,10,14,12,32],
-    total:['Total','','','','','','','','','',sama?{f:`SUBTOTAL(109,K${mulai}:K${akhir})`,v:r3(rows.reduce((a,x)=>a+Math.abs(x.i.delta),0))}:'Satuan campur, tidak dijumlahkan',sama?[...sd][0]:'','']};
+  const sh1={nama:'Rincian Pengeluaran',judul:['Laporan Pengeluaran Barang — Rincian',...kop],header:['Tanggal','Nomor','Divisi','Penerima','SKU','Barang','Tipe','Kategori','Gudang','Jumlah','Satuan','Setara (satuan terkecil)','Satuan terkecil','Catatan'],rows:r1,
+    lebar:[12,20,16,18,14,34,15,18,15,10,10,14,12,32],
+    total:['Total','','','','','','','','','','',sama?{f:`SUBTOTAL(109,L${mulai}:L${akhir})`,v:r3(rows.reduce((a,x)=>a+Math.abs(x.i.delta),0))}:'Satuan campur, tidak dijumlahkan',sama?[...sd][0]:'','']};
   const m=new Map();
   rows.forEach(({t,i,b})=>{const v=m.get(b.id)||{b,ts:new Set(),hs:new Set(),tot:0};v.ts.add(t.id);v.hs.add(t.tanggal);v.tot=r3(v.tot+Math.abs(i.delta));m.set(b.id,v)});
   const rk=[...m.values()].sort((a,c)=>c.hs.size-a.hs.size||c.ts.size-a.ts.size||c.tot-a.tot||urutKode(a.b,c.b));
