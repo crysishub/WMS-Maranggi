@@ -54,6 +54,8 @@ th{position:sticky;top:0;background:var(--c100);font-size:11px;color:var(--c700)
 .num{text-align:right;white-space:nowrap}
 .mut{color:var(--c500);font-size:11px}.red{color:var(--red)}.amb{color:var(--amb)}.grn{color:var(--grn)}
 .big{font-size:26px;font-weight:800;margin-top:2px}
+.kal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.kh{font-size:11px;font-weight:700;text-align:center;color:var(--c600);padding:4px 0}.kc{border:1px solid var(--c200);border-radius:6px;min-height:84px;padding:4px 5px;background:#fff;break-inside:avoid}.kc.kk{border:0;background:none}.kc.kl{background:#f3eee8}.kc.kp{opacity:.55}.kc.kini{border:2px solid var(--c600)}.kn{font-size:11px;font-weight:700;color:var(--c600);margin-bottom:2px}.kb{font-size:11px;line-height:1.25;background:var(--c100);border-left:3px solid var(--c600);border-radius:3px;padding:1px 4px;margin-bottom:2px;word-break:break-word}.kb.kt{border-left-color:#b3261e;background:#fdeceb}.onlyprint{display:none}@media print{.onlyprint{display:block!important}}
+@media(max-width:700px){.kc{min-height:60px;padding:2px}.kb{font-size:9px}}
 .pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--c100);border:1px solid var(--c200);color:var(--c800);white-space:nowrap}
 .bar{display:grid;grid-template-columns:minmax(90px,38%) 1fr 44px;gap:8px;align-items:center;margin-bottom:6px;font-size:12px}
 .bar i{display:block;height:10px;border-radius:99px;background:var(--g5);min-width:3px}
@@ -171,6 +173,7 @@ const db={
   gudangMassal:(ids,lokasi)=>http('/rest/v1/rpc/set_barang_gudang',{method:'POST',body:{p_ids:ids,p_lokasi:lokasi}}),
   aktifMassal:(ids,aktif)=>http('/rest/v1/rpc/set_barang_aktif',{method:'POST',body:{p_ids:ids,p_aktif:aktif}}),
   trx:p=>http('/rest/v1/rpc/simpan_transaksi',{method:'POST',body:{p}}),
+  aturProduksi:p=>http('/rest/v1/rpc/atur_produksi',{method:'POST',body:{p}}),
   koreksiMinus:p=>http('/rest/v1/rpc/koreksi_saldo_minus',{method:'POST',body:{p}}),
   sesuai:p=>http('/rest/v1/rpc/penyesuaikan_stok',{method:'POST',body:{p_tanggal:p.tanggal,p_waktu:p.waktu,p_alasan:p.alasan,p_arah:p.arah}}),
   opdiv:p=>http('/rest/v1/rpc/simpan_opname_divisi',{method:'POST',body:{p}}),
@@ -279,6 +282,9 @@ const demo={
       items:rows.map(({b,i,o})=>({barang_id:b.id,lokasi:i.lokasi,qty:Math.abs(i.delta),satuan:b.satuan_dasar,isi:1,delta:i.delta,rincian:`Opname ${o.nomor}: fisik ${i.qty} ${b.satuan_dasar}, stok sistem ${r3(i.qty-i.delta)} ${b.satuan_dasar}`}))};
     d.trx.push(t);store.set('wms_demo_v5',d);return t.nomor+' ('+rows.length+' barang)';
   },
+  async aturProduksi(p){
+    const d=await this.load();p.items.forEach(x=>{const b=d.barang.find(y=>y.id===x.barang_id);if(b)b.diproduksi=x.diproduksi});
+    store.set('wms_demo_v5',d);return p.items.length+' barang diperbarui'},
   async koreksiMinus(p){
     const d=await this.load(),grup=new Map();
     for(const e of p.items){const k=e.tanggal+'|'+e.waktu;if(!grup.has(k))grup.set(k,[]);grup.get(k).push(e)}
@@ -1376,7 +1382,21 @@ function panelMinus(){
 const NAMA_HARI=['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'];
 const produksiSendiri=b=>b.diproduksi==null?b.jenis==='Setengah Jadi':!!b.diproduksi;
 const hariProduksi=()=>{const v=store.get('wms_hariprod');const a=Array.isArray(v)?v.filter(x=>x>=0&&x<=6):[1,2,3,4,5,6];return a.length?a:[0,1,2,3,4,5,6]};
+const cakupanHari=()=>{const v=store.get('wms_cakupan');return v==null||isNaN(+v)?3:Math.max(1,+v)};
 const dow=tgl=>new Date(tgl+'T00:00:00').getDay();
+function proyeksiProduksi(r,tgl,q,lead,isProd,nextProd){
+  /* tanggal produksi berikutnya setelah produksi pertama (perkiraan berulang) sampai ±130 hari ke depan */
+  const akhir=geser(today(),130),out=[tgl];let cur=tgl,stokJ=Math.max(0,r.stok-r.laju*hariSel(today(),tgl)),qq=q;
+  for(let k=0;k<60&&cur<=akhir;k++){
+    const sesudah=stokJ+qq,aman=(sesudah-r.buffer)/r.laju,batas=geser(cur,Math.floor(aman-lead));
+    let nx=null;if(batas>cur){for(let d=batas;d>cur;d=geser(d,-1)){if(isProd(d)){nx=d;break}}}
+    if(!nx)nx=nextProd(cur,1);
+    if(nx<=cur)break;
+    out.push(nx);stokJ=Math.max(0,sesudah-r.laju*hariSel(cur,nx));const n2=nextProd(nx,1),dl=Math.max(hariSel(nx,n2),cakupanHari());
+    qq=r.laju*(dl+lead)+r.buffer-stokJ;qq=qq>0?(qq>=10?Math.ceil(qq):Math.ceil(qq*10)/10):0;cur=nx;
+  }
+  return out;
+}
 function jadwalProduksi(){
   const hariIni=today(),lead=leadHari(),hp=hariProduksi(),isProd=t=>hp.includes(dow(t)),H=7;
   const rows=perkiraanStok({pilih:produksiSendiri}),jadwal=[],kurang=[],cek=[];
@@ -1390,12 +1410,12 @@ function jadwalProduksi(){
     else{for(let d=batas;d>=hariIni;d=geser(d,-1)){if(isProd(d)){tgl=d;break}}
       if(!tgl){tgl=nextProd(hariIni,0);telat=true}}
     const sel=hariSel(hariIni,tgl),stokJ=Math.max(0,r.stok-r.laju*sel),nx=nextProd(tgl,1),dlt=Math.max(1,hariSel(tgl,nx));
-    let q=r.laju*(dlt+lead)+r.buffer-stokJ;q=q>0?(q>=10?Math.ceil(q):Math.ceil(q*10)/10):0;
-    jadwal.push({...r,batas,tgl,telat,saran:q,dlt,dari:hariIni});
+    let q=r.laju*(Math.max(dlt,cakupanHari())+lead)+r.buffer-stokJ;q=q>0?(q>=10?Math.ceil(q):Math.ceil(q*10)/10):0;
+    jadwal.push({...r,batas,tgl,telat,saran:q,dlt,dari:hariIni,proy:proyeksiProduksi(r,tgl,q,lead,isProd,nextProd)});
   }
   const hari=[];for(let i=0;i<H;i++){const d=geser(hariIni,i);hari.push({d,libur:!isProd(d),rows:jadwal.filter(x=>x.tgl===d).sort((a,c)=>(c.telat-a.telat)||(a.aman-c.aman))})}
   const jauh=jadwal.filter(x=>hariSel(hariIni,x.tgl)>=H);
-  return {hari,jauh,kurang,cek,total:rows.length};
+  return {hari,jauh,kurang,cek,total:rows.length,semua:jadwal};
 }
 function halProduksi(m){
   const hp=hariProduksi(),J=jadwalProduksi();
@@ -1403,8 +1423,8 @@ function halProduksi(m){
   m.innerHTML=`${judul('Jadwal Produksi','Kapan barang setengah jadi harus diproduksi supaya stok tidak turun ke batas aman')}
   <div class="card noprint"><div class="row" style="align-items:center;gap:6px 14px"><b>Hari produksi:</b>${NAMA_HARI.map((n,i)=>[n,i]).slice(1).concat([[NAMA_HARI[0],0]]).map(([n,i])=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-hp="${i}" ${hp.includes(i)?'checked':''} style="width:16px;height:16px;flex:none"> ${n}</label>`).join('')}
    <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Waktu tunggu produksi (hari)<input type="number" min="0" step="1" id="leadP" value="${leadHari()}" style="width:70px"></label></div>
-   <p class="mut" style="margin:6px 0 0">Waktu tunggu yang sama dipakai di Analisis Barang › Perkiraan sisa hari. Barang yang dijadwalkan: tipe Setengah Jadi, atau yang diatur "Diproduksi sendiri = Ya" di Master Barang.</p></div>
-  ${lapTiles([['Barang dijadwalkan (7 hari)',String(nJadwal)],['Terlambat / produksi segera',String(nTelat),'stok sudah di batas aman'],['Lebih dari 7 hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
+   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Sekali produksi menutup (hari)<input type="number" min="1" step="1" id="cakP" value="${cakupanHari()}" style="width:70px"></label><button type="button" id="aturPr">⚙ Atur barang produksi</button><p class="mut" style="margin:6px 0 0;flex-basis:100%">Waktu tunggu yang sama dipakai di Analisis Barang › Perkiraan sisa hari. Barang yang dijadwalkan: tipe Setengah Jadi, atau yang diatur "Diproduksi sendiri = Ya" di Master Barang.</p></div>
+  ${tabPr()}${prTab==='kalender'?kalenderHtml(J):`${lapTiles([['Barang dijadwalkan (7 hari)',String(nJadwal)],['Terlambat / produksi segera',String(nTelat),'stok sudah di batas aman'],['Lebih dari 7 hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
   ${J.hari.map(h=>`<div class="card"${h.rows.length?'':' style="padding:10px 16px"'}><h3${h.rows.length?'':' style="margin:0;font-size:14px"'}>${NAMA_HARI[dow(h.d)]}, ${h.d}${h.d===today()?' <span class="pill">Hari ini</span>':''}${h.libur?' <span class="mut">· libur produksi</span>':''}</h3>
     ${h.rows.length?`<table class="lt"><thead><tr><th style="width:26px"></th><th>Barang</th><th class="r">Stok</th><th class="r">Hari aman</th><th>Batas produksi</th><th class="r">Jumlah saran</th><th class="noprint"></th></tr></thead><tbody>${h.rows.map(r=>`<tr class="${r.telat?'':''}"><td>☐</td><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}${r.n<4?' · perkiraan kurang pasti':''}</div></td><td class="num">${esc(pecah(r.b,r.stok))}</td><td class="num"><b>${fmtSisa(r.aman)}</b></td>
       <td>${r.telat?'<b class="red">Segera / terlambat</b><div class="mut">batas '+r.batas+'</div>':r.batas===r.tgl?r.batas:r.batas+'<div class="mut">dimajukan ke hari produksi</div>'}</td><td class="num"><b>${r.saran>0?esc(pecah(r.b,r.saran)):'—'}</b></td>
@@ -1412,12 +1432,55 @@ function halProduksi(m){
   ${J.jauh.length?`<div class="card"><h3>Jadwal setelah 7 hari</h3>${tabel(['Barang','Hari aman','Jadwal produksi'],J.jauh.sort((a,c)=>a.tgl.localeCompare(c.tgl)).map(r=>`<tr><td>${esc(r.b.nama)}</td><td class="num">${fmtSisa(r.aman)}</td><td>${r.tgl}</td></tr>`))}</div>`:''}
   ${J.kurang.length||J.cek.length?`<div class="card"><details${J.cek.length?' open':''}><summary style="cursor:pointer"><b>Belum bisa dijadwalkan (${J.kurang.length+J.cek.length} barang)</b></summary>${tabel(['Barang','Stok','Alasan'],[...J.cek.map(r=>[r,'Stok minus, periksa dulu (opname atau koreksi saldo minus)']),...J.kurang.map(r=>[r,r.n===0?'Belum ada riwayat pengeluaran':'Riwayat pengeluaran masih sedikit (kurang dari 3 kali)'])].map(([r,a])=>`<tr><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${esc(r.stok<0?'−'+pecah(r.b,-r.stok):pecah(r.b,r.stok))}</td><td>${a}</td></tr>`))}</details></div>`:''}
   <div class="row noprint"><button onclick="print()">🖨 Cetak jadwal</button></div>
-  <p class="mut">Batas produksi = hari ini + (hari aman − waktu tunggu). Bila batas jatuh pada hari libur produksi, jadwal dimajukan ke hari produksi sebelumnya. Jumlah saran = kebutuhan sampai produksi berikutnya selesai + buffer − perkiraan stok saat produksi; hanya patokan.</p>`;
+  <p class="mut">Batas produksi = hari ini + (hari aman − waktu tunggu). Bila batas jatuh pada hari libur produksi, jadwal dimajukan ke hari produksi sebelumnya. Jumlah saran = kebutuhan untuk "sekali produksi menutup" N hari (atau sampai hari produksi berikutnya bila lebih lama) ditambah waktu tunggu + buffer − perkiraan stok saat produksi; hanya patokan.</p>`}`;
+  $$('[data-pt]').forEach(b=>b.onclick=()=>{prTab=b.dataset.pt;render()});
+  $$('[data-kb]').forEach(b=>b.onclick=()=>{kalBulan=geserBulan(kalBulan,+b.dataset.kb);render()});
+  $('#aturPr').onclick=aturProduksiPopup;
+  $('#cakP').onchange=e=>{store.set('wms_cakupan',Math.max(1,+e.target.value||1));render()};
   $$('[data-hp]').forEach(c=>c.onchange=()=>{store.set('wms_hariprod',$$('[data-hp]:checked').map(x=>+x.dataset.hp));render()});
   $('#leadP').onchange=e=>{store.set('wms_lead',Math.max(0,+e.target.value||0));render()};
   $$('[data-prod]').forEach(bt=>bt.onclick=()=>{const b=B(bt.dataset.prod),ph=sumberAktif('PH'),qn=+bt.dataset.q;
     draft={id:uid(),tanggal:today(),asal:'PH',sumber_id:ph.length===1?ph[0].id:'',divisi_id:'',penerima:'',no_nota:'',catatan:'Hasil produksi (dari Jadwal Produksi)',jam:nowJam(),jamManual:false,items:[{...barisBaru(b.id),satuan:b.satuan_dasar,qty:qn>0?String(qn):''}]};
     page='masuk';render();scrollTo(0,0)});
+}
+
+let prTab='jadwal',kalBulan=today().slice(0,7);
+const geserBulan=(ym,n)=>{const d=new Date(ym+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
+const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal 7 hari</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
+function kalenderHtml(J){
+  const ym=kalBulan,mulai=ym+'-01',pertama=dow(mulai),kosongAwal=(pertama+6)%7,hrIni=today(),hp=hariProduksi();
+  const jml=new Date(+ym.slice(0,4),+ym.slice(5,7),0).getDate(),per=new Map();
+  J.semua.forEach(r=>r.proy.forEach(d=>{if(d.startsWith(ym)){const a=per.get(d)||[];a.push(r);per.set(d,a)}}));
+  const bln=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'][+ym.slice(5,7)-1]+' '+ym.slice(0,4);
+  const sel=[];for(let i=0;i<kosongAwal;i++)sel.push('<div class="kc kk"></div>');
+  for(let n=1;n<=jml;n++){const tg=ym+'-'+String(n).padStart(2,'0'),a=(per.get(tg)||[]).sort((x,y)=>(y.telat-x.telat)||x.b.nama.localeCompare(y.b.nama)),libur=!hp.includes(dow(tg)),lalu=tg<hrIni;
+    sel.push(`<div class="kc${tg===hrIni?' kini':''}${libur?' kl':''}${lalu?' kp':''}"><div class="kn">${n}</div>${a.map(r=>`<div class="kb${r.telat&&tg===r.tgl?' kt':''}">${esc(r.b.nama)}</div>`).join('')}</div>`)}
+  return `<div class="card"><div class="row noprint" style="align-items:center;justify-content:space-between;margin-bottom:8px"><button type="button" data-kb="-1" ${ym<=hrIni.slice(0,7)?'disabled':''}>‹ Sebelumnya</button><h3 style="margin:0">Kalender produksi · ${bln}</h3><button type="button" data-kb="1" ${ym>=geserBulan(hrIni.slice(0,7),3)?'disabled':''}>Berikutnya ›</button></div>
+  <h3 class="onlyprint" style="margin:0 0 8px">Kalender produksi · ${bln}</h3>
+  <div class="kal">${['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(x=>`<div class="kh">${x}</div>`).join('')}${sel.join('')}</div>
+  <p class="mut" style="margin:8px 0 0">Hari pertama dihitung dari stok sekarang. Produksi berulang setelahnya adalah perkiraan dengan pola pemakaian yang sama, jadi makin jauh makin kurang pasti. Warna merah = produksi segera/terlambat. Tanggal yang sudah lewat dikosongkan.</p></div>`;
+}
+function aturProduksiPopup(){
+  const asal=new Map(D.barang.filter(b=>b.aktif).map(b=>[b.id,produksiSendiri(b)])),pilih=new Set([...asal].filter(([,v])=>v).map(([k])=>k));
+  let f={q:'',jb:'',kategori:'',hanya:false};
+  const o=popup('Atur barang produksi',`<p class="sub">Centang barang yang diproduksi sendiri; hanya barang ini yang masuk Jadwal Produksi. Barang Setengah Jadi tercentang otomatis, boleh Anda ubah.</p>
+   <div class="row" style="align-items:flex-end"><label>Cari<input id="apQ" placeholder="Nama / SKU"></label><label>Tipe<select id="apJ">${opt(JENIS,'','Semua tipe')}</select></label><label>Kategori<select id="apK">${opt(KATS(),'','Semua kategori')}</select></label>
+   <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="apH" style="width:16px;height:16px;flex:none"> Hanya yang dicentang</label></div>
+   <div class="row" style="align-items:center;margin:6px 0"><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="apAll" style="width:16px;height:16px;flex:none"> Pilih semua (yang tampil)</label><span class="mut" id="apN"></span></div>
+   <div id="apT" style="max-height:52vh;overflow:auto"></div>`,'<button type="button" class="p" id="apOk">Simpan</button>');
+  const vis=()=>D.barang.filter(b=>b.aktif&&lolos(b,{...FKOSONG,q:f.q,jenis:f.jb,kategori:f.kategori})&&(!f.hanya||pilih.has(b.id))).sort(urutKode);
+  const gambar=()=>{const l=vis().slice(0,400);o.querySelector('#apT').innerHTML=tabel(['','Barang','Tipe','Kategori'],l.map(b=>`<tr><td><input type="checkbox" data-ap="${b.id}" ${pilih.has(b.id)?'checked':''} style="width:16px;height:16px;flex:none"></td><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td><td>${esc(b.jenis)}</td><td>${esc(b.kategori||'')}</td></tr>`))+(vis().length>400?'<p class="mut">Menampilkan 400 pertama, persempit dengan filter.</p>':'');
+    o.querySelector('#apN').textContent=pilih.size+' barang dipilih';const v=vis();o.querySelector('#apAll').checked=v.length>0&&v.every(b=>pilih.has(b.id));
+    o.querySelectorAll('[data-ap]').forEach(c=>c.onchange=()=>{c.checked?pilih.add(c.dataset.ap):pilih.delete(c.dataset.ap);gambar()})};
+  const baca=()=>{f={q:o.querySelector('#apQ').value,jb:o.querySelector('#apJ').value,kategori:o.querySelector('#apK').value,hanya:o.querySelector('#apH').checked};gambar()};
+  ['#apQ'].forEach(i=>o.querySelector(i).oninput=baca);['#apJ','#apK','#apH'].forEach(i=>o.querySelector(i).onchange=baca);
+  o.querySelector('#apAll').onchange=e=>{vis().forEach(b=>e.target.checked?pilih.add(b.id):pilih.delete(b.id));gambar()};
+  o.querySelector('#apOk').onclick=()=>{
+    const items=[];for(const b of D.barang.filter(b=>b.aktif)){const mau=pilih.has(b.id),skrg=asal.get(b.id);if(mau===skrg)continue;
+      const dasar=b.jenis==='Setengah Jadi';items.push({barang_id:b.id,diproduksi:mau===dasar?null:mau})}
+    if(!items.length){o.remove();return toast('Tidak ada perubahan')}
+    aksi(()=>api().aturProduksi({items}),items.length+' barang diperbarui',()=>o.remove())};
+  gambar();
 }
 
 /* ---------- PERGERAKAN BARANG ---------- */
