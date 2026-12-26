@@ -1488,8 +1488,12 @@ function halProduksi(m){
   $$('[data-pt]').forEach(b=>b.onclick=()=>{prTab=b.dataset.pt;render()});
   $$('[data-kb]').forEach(b=>b.onclick=()=>{kalBulan=geserBulan(kalBulan,+b.dataset.kb);render()});
   $$('[data-kt]').forEach(c=>c.onclick=()=>{const tg=c.dataset.kt,sdh=tg<=hariIni?(J.nyata.get(tg)||[]):[],h=J.hari.find(x=>x.d===tg),rc=tg>=hariIni&&h?h.rows:[];if(!sdh.length&&!rc.length)return;
-    popup(NAMA_HARI[dow(tg)]+', '+tg,`${sdh.length?`<h4 style="margin:0 0 4px;color:#2e7d32">✔ Sudah diproduksi (${sdh.length})</h4>${tabel(['Barang','Jumlah'],sdh.map(x=>`<tr><td>${esc(x.b.nama)}</td><td class="num">${esc(pecah(x.b,x.q))}</td></tr>`))}`:''}
-      ${rc.length?`<h4 style="margin:10px 0 4px">Belum (${rc.length})</h4>${tabel(['Barang','Jumlah saran','Status'],rc.map(e=>`<tr><td>${esc(e.b.nama)}</td><td class="num">${esc(e.q>0?pecah(e.b,e.q):'—')}</td><td>${e.lanj?'Perkiraan lanjutan':e.telat?'<b class="red">Segera / terlambat</b>':'Rencana'}</td></tr>`))}`:''}`,'')});
+    const kel=new Map();for(const t of D.trx){if(t.batal||t.jenis!=='keluar'||t.tanggal>hariIni)continue;for(const i of t.items){if((kel.get(i.barang_id)||'')<t.tanggal)kel.set(i.barang_id,t.tanggal)}}
+    const stk=b=>{const v=stok(b.id);return v<0?'−'+pecah(b,-v):pecah(b,v)},akhir=b=>{const d=kel.get(b.id);return d?`${d}<div class="mut">${hariSel(d,hariIni)===0?'hari ini':hariSel(d,hariIni)+' hari lalu'}</div>`:'<span class="mut">belum pernah</span>'};
+    const o=popup(NAMA_HARI[dow(tg)]+', '+tg,`${sdh.length?`<h4 style="margin:0 0 4px;color:#2e7d32">✔ Sudah diproduksi (${sdh.length})</h4>${tabel(['Barang','Jumlah diproduksi','Stok sekarang','Terakhir diambil'],sdh.map(x=>`<tr class="klik" data-rb="${x.b.id}"><td>${esc(x.b.nama)}<div class="mut">${esc(x.b.kode)}</div></td><td class="num">${esc(pecah(x.b,x.q))}</td><td class="num"><b>${esc(stk(x.b))}</b></td><td>${akhir(x.b)}</td></tr>`))}`:''}
+      ${rc.length?`<h4 style="margin:10px 0 4px">Belum (${rc.length})</h4>${tabel(['Barang','Jumlah saran','Stok sekarang','Terakhir diambil','Status'],rc.map(e=>`<tr class="klik" data-rb="${e.b.id}"><td>${esc(e.b.nama)}<div class="mut">${esc(e.b.kode)}</div></td><td class="num">${esc(e.q>0?pecah(e.b,e.q):'—')}</td><td class="num"><b>${esc(stk(e.b))}</b></td><td>${akhir(e.b)}</td><td>${e.lanj?'Perkiraan lanjutan':e.telat?'<b class="red">Segera / terlambat</b>':'Rencana'}</td></tr>`))}`:''}
+      <p class="mut noprint" style="margin:8px 0 0">Klik nama barang untuk melihat detail pergerakannya.</p>`,'');
+    o.querySelectorAll('[data-rb]').forEach(r=>r.onclick=()=>riwayatBarang(r.dataset.rb))});
   $('#aturPr').onclick=aturProduksiPopup;
   $('#cakP').onchange=e=>{store.set('wms_cakupan',Math.max(1,+e.target.value||1));render()};
   $('#kapP').onchange=e=>{store.set('wms_kap',Math.max(0,Math.floor(+e.target.value||0)));render()};
