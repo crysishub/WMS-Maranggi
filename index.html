@@ -54,7 +54,7 @@ th{position:sticky;top:0;background:var(--c100);font-size:11px;color:var(--c700)
 .num{text-align:right;white-space:nowrap}
 .mut{color:var(--c500);font-size:11px}.red{color:var(--red)}.amb{color:var(--amb)}.grn{color:var(--grn)}
 .big{font-size:26px;font-weight:800;margin-top:2px}
-.kal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.kh{font-size:11px;font-weight:700;text-align:center;color:var(--c600);padding:4px 0}.kc{border:1px solid var(--c200);border-radius:6px;min-height:84px;padding:4px 5px;background:#fff;break-inside:avoid}.kc.kk{border:0;background:none}.kc.kl{background:#f3eee8}.kc.kp{opacity:.55}.kc.kini{border:2px solid var(--c600)}.kn{font-size:11px;font-weight:700;color:var(--c600);margin-bottom:2px}.kb{font-size:11px;line-height:1.25;background:var(--c100);border-left:3px solid var(--c600);border-radius:3px;padding:1px 4px;margin-bottom:2px;word-break:break-word}.kb.kt{border-left-color:#b3261e;background:#fdeceb}.onlyprint{display:none}@media print{.onlyprint{display:block!important}}
+.kal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.kh{font-size:11px;font-weight:700;text-align:center;color:var(--c600);padding:4px 0}.kc{border:1px solid var(--c200);border-radius:6px;min-height:84px;padding:4px 5px;background:#fff;break-inside:avoid}.kc.kk{border:0;background:none}.kc.kl{background:#f3eee8}.kb.kd{border-left-color:#2e7d32;background:#e8f3e8}.kb.kj{background:#faf6f0;border-left-style:dashed;opacity:.8}.kc.kini{border:2px solid var(--c600)}.kn{font-size:11px;font-weight:700;color:var(--c600);margin-bottom:2px}.kb{font-size:11px;line-height:1.25;background:var(--c100);border-left:3px solid var(--c600);border-radius:3px;padding:1px 4px;margin-bottom:2px;word-break:break-word}.kb.kt{border-left-color:#b3261e;background:#fdeceb}.onlyprint{display:none}@media print{.onlyprint{display:block!important}}
 @media(max-width:700px){.kc{min-height:60px;padding:2px}.kb{font-size:9px}}
 .pill{display:inline-block;font-size:11px;font-weight:700;padding:2px 10px;border-radius:99px;background:var(--c100);border:1px solid var(--c200);color:var(--c800);white-space:nowrap}
 .bar{display:grid;grid-template-columns:minmax(90px,38%) 1fr 44px;gap:8px;align-items:center;margin-bottom:6px;font-size:12px}
@@ -1384,81 +1384,135 @@ const produksiSendiri=b=>b.diproduksi==null?b.jenis==='Setengah Jadi':!!b.diprod
 const hariProduksi=()=>{const v=store.get('wms_hariprod');const a=Array.isArray(v)?v.filter(x=>x>=0&&x<=6):[1,2,3,4,5,6];return a.length?a:[0,1,2,3,4,5,6]};
 const cakupanHari=()=>{const v=store.get('wms_cakupan');return v==null||isNaN(+v)?3:Math.max(1,+v)};
 const dow=tgl=>new Date(tgl+'T00:00:00').getDay();
-function proyeksiProduksi(r,tgl,q,lead,isProd,nextProd){
-  /* tanggal produksi berikutnya setelah produksi pertama (perkiraan berulang) sampai ±130 hari ke depan */
-  const akhir=geser(today(),130),out=[tgl];let cur=tgl,stokJ=Math.max(0,r.stok-r.laju*hariSel(today(),tgl)),qq=q;
-  for(let k=0;k<60&&cur<=akhir;k++){
-    const sesudah=stokJ+qq,aman=(sesudah-r.buffer)/r.laju,batas=geser(cur,Math.floor(aman-lead));
-    let nx=null;if(batas>cur){for(let d=batas;d>cur;d=geser(d,-1)){if(isProd(d)){nx=d;break}}}
-    if(!nx)nx=nextProd(cur,1);
-    if(nx<=cur)break;
-    out.push(nx);stokJ=Math.max(0,sesudah-r.laju*hariSel(cur,nx));const n2=nextProd(nx,1),dl=Math.max(hariSel(nx,n2),cakupanHari());
-    qq=r.laju*(dl+lead)+r.buffer-stokJ;qq=qq>0?(qq>=10?Math.ceil(qq):Math.ceil(qq*10)/10):0;cur=nx;
-  }
+let prTab='jadwal',kalBulan=today().slice(0,7),prLanj=true;
+const HORIZON=28;
+const geserBulan=(ym,n)=>{const d=new Date(ym+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
+const kapasitasHari=()=>{const v=store.get('wms_kap');return v==null||isNaN(+v)?6:Math.max(0,Math.floor(+v))};
+const pinProduksi=()=>{const v=store.get('wms_pin');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}};
+const median=a=>{const s=[...a].sort((x,y)=>x-y),n=s.length;return n?(n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2):0};
+const bulatSaran=q=>q>0?(q>=10?Math.ceil(q):Math.ceil(q*10)/10):0;
+function riwayatProduksi(){
+  /* Barang Masuk dari Production House: per barang -> {ev:[{tgl,q}], batch, bervariasi, pref:Set(hari)} */
+  const ph=new Set(D.sumber.filter(x=>x.tipe==='PH').map(x=>x.id)),mulai=geser(today(),-83),per=new Map();
+  for(const t of D.trx){if(t.batal||t.jenis!=='masuk'||!ph.has(t.sumber_id))continue;
+    for(const i of t.items){let m=per.get(i.barang_id);if(!m){m=new Map();per.set(i.barang_id,m)}m.set(t.tanggal,r3((m.get(t.tanggal)||0)+i.delta))}}
+  const out=new Map();
+  for(const [id,m] of per){const ev=[...m].map(([tgl,q])=>({tgl,q})).filter(e=>e.q>0).sort((a,c)=>a.tgl.localeCompare(c.tgl)),w=ev.filter(e=>e.tgl>=mulai),o={ev,batch:null,bervariasi:false,pref:new Set(),n:w.length};
+    if(w.length>=3){o.batch=median(w.map(e=>e.q));const mn=Math.min(...w.map(e=>e.q)),mx=Math.max(...w.map(e=>e.q));o.bervariasi=mn>0&&mx/mn>3;
+      const c={};w.forEach(e=>{const d=dow(e.tgl);c[d]=(c[d]||0)+1});for(const d in c)if(c[d]>=2||c[d]/w.length>=0.2)o.pref.add(+d)}
+    out.set(id,o)}
   return out;
 }
 function jadwalProduksi(){
-  const hariIni=today(),lead=leadHari(),hp=hariProduksi(),isProd=t=>hp.includes(dow(t)),H=7;
-  const rows=perkiraanStok({pilih:produksiSendiri}),jadwal=[],kurang=[],cek=[];
-  const nextProd=(t,mulai)=>{for(let k=mulai;k<mulai+14;k++){const d=geser(t,k);if(isProd(d))return d}return geser(t,mulai)};
-  for(const r of rows){
-    if(r.status==='Perlu dicek'){cek.push(r);continue}
-    if(r.aman===null||r.n<3){kurang.push(r);continue}
-    const sisa=r.aman-lead,batas=geser(hariIni,Math.floor(sisa));
-    let tgl=null,telat=false;
-    if(batas<hariIni){tgl=nextProd(hariIni,0);telat=true}
-    else{for(let d=batas;d>=hariIni;d=geser(d,-1)){if(isProd(d)){tgl=d;break}}
-      if(!tgl){tgl=nextProd(hariIni,0);telat=true}}
-    const sel=hariSel(hariIni,tgl),stokJ=Math.max(0,r.stok-r.laju*sel),nx=nextProd(tgl,1),dlt=Math.max(1,hariSel(tgl,nx));
-    let q=r.laju*(Math.max(dlt,cakupanHari())+lead)+r.buffer-stokJ;q=q>0?(q>=10?Math.ceil(q):Math.ceil(q*10)/10):0;
-    jadwal.push({...r,batas,tgl,telat,saran:q,dlt,dari:hariIni,proy:proyeksiProduksi(r,tgl,q,lead,isProd,nextProd)});
+  const hariIni=today(),lead=leadHari(),C=cakupanHari(),K=kapasitasHari(),hp=hariProduksi(),isProd=t=>hp.includes(dow(t)),akhir=geser(hariIni,HORIZON-1);
+  const rows=perkiraanStok({pilih:produksiSendiri}),rw=riwayatProduksi(),pins=pinProduksi();
+  const kurang=[],cek=[],lay=[],jauh=[],slots=new Map(),pakai=new Map();
+  const tambah=(e)=>{const a=slots.get(e.tgl)||[];a.push(e);slots.set(e.tgl,a);pakai.set(e.tgl,(pakai.get(e.tgl)||0)+1)};
+  const penuh=d=>K>0&&(pakai.get(d)||0)>=K;
+  for(const r of rows){if(r.status==='Perlu dicek'){cek.push(r);continue}
+    if(r.aman===null||r.n<3||!(r.laju>0)){kurang.push(r);continue}
+    lay.push({r,h:rw.get(r.b.id)||{ev:[],batch:null,bervariasi:false,pref:new Set(),n:0},s:r.stok,tRef:hariIni,gen:1,lo:hariIni,selesai:false})}
+  const deadline=x=>{const sisa=(x.s-x.r.buffer)/x.r.laju-lead;return geser(x.tRef,Math.floor(sisa))};
+  const hitungQ=(x,t)=>{const st=Math.max(0,x.s-x.r.laju*hariSel(x.tRef,t));let q=x.r.laju*(C+lead)+x.r.buffer-st;if(q<=0)q=x.r.laju*C;
+    let nb=null;if(x.h.batch>0){nb=Math.max(1,Math.ceil(q/x.h.batch-1e-9));q=r3(nb*x.h.batch)}else q=bulatSaran(q);return {q,nb,st}};
+  for(let gen=1;gen<=10;gen++){
+    const aktif=lay.filter(x=>!x.selesai&&x.gen===gen).map(x=>({x,D:deadline(x)})).sort((a,c)=>a.D.localeCompare(c.D)||a.x.r.aman-c.x.r.aman);
+    if(!aktif.length)break;
+    /* yang dikunci dulu, supaya slotnya terjamin */
+    aktif.sort((a,c)=>(!!(gen===1&&pins[c.x.r.b.id])-!!(gen===1&&pins[a.x.r.b.id])));
+    for(const {x,D} of aktif){
+      const id=x.r.b.id;let tgl=null,telat=false,luar=false,kunci=false;
+      const pin=gen===1&&pins[id]&&pins[id]>=hariIni?pins[id]:null;
+      if(pin){tgl=pin;kunci=true;telat=pin>D}
+      else{
+        const batasAtas=D<x.lo?x.lo:D; /* sudah lewat: mulai dari hari paling awal */
+        const kandidat=[];for(let d=batasAtas;d>=x.lo;d=geser(d,-1))if(isProd(d))kandidat.push(d);
+        const bebas=kandidat.filter(d=>!penuh(d)&&D>=x.lo);
+        const pref=x.h.pref.size?bebas.filter(d=>x.h.pref.has(dow(d))):[];
+        if(D>=x.lo&&bebas.length){tgl=(pref[0]||bebas[0]);luar=x.h.pref.size>0&&!pref.length}
+        else{ /* tidak ada tempat sebelum batas: hari terdekat yang longgar sesudahnya */
+          const dasar=D<x.lo?x.lo:geser(D,1);for(let k=0;k<60;k++){const d=geser(dasar,k);if(isProd(d)&&!penuh(d)){tgl=d;break}}
+          if(!tgl){for(let k=0;k<60;k++){const d=geser(dasar,k);if(isProd(d)){tgl=d;break}}}
+          if(!tgl)tgl=dasar;telat=true}
+      }
+      if(tgl>akhir){x.selesai=true;
+        if(gen===1){const lamb=[];for(let d=D;d>=hariIni&&lamb.length<1;d=geser(d,-1))if(isProd(d))lamb.push(d);jauh.push({...x.r,tgl:lamb[0]||D,aman:x.r.aman})}
+        continue}
+      const {q,nb,st}=hitungQ(x,tgl);
+      tambah({b:x.r.b,r:x.r,tgl,gen,lanj:gen>1,telat,luar,kunci,batas:D<hariIni&&gen===1?D:D,q,nb,batch:x.h.batch,bervariasi:x.h.bervariasi,sisaPerk:st});
+      x.s=st+q;x.tRef=tgl;x.lo=geser(tgl,1);x.gen=gen+1}
   }
-  const hari=[];for(let i=0;i<H;i++){const d=geser(hariIni,i);hari.push({d,libur:!isProd(d),rows:jadwal.filter(x=>x.tgl===d).sort((a,c)=>(c.telat-a.telat)||(a.aman-c.aman))})}
-  const jauh=jadwal.filter(x=>hariSel(hariIni,x.tgl)>=H);
-  return {hari,jauh,kurang,cek,total:rows.length,semua:jadwal};
+  const hari=[];for(let i=0;i<HORIZON;i++){const d=geser(hariIni,i);hari.push({d,libur:!isProd(d),rows:(slots.get(d)||[]).sort((a,c)=>(c.telat-a.telat)||(a.lanj-c.lanj)||(a.r.aman-c.r.aman))})}
+  /* produksi nyata dari riwayat (untuk kalender) */
+  const nyata=new Map();for(const [id,h] of rw){const b=B(id);if(!b||!produksiSendiri(b))continue;for(const e of h.ev){const a=nyata.get(e.tgl)||[];a.push({b,q:e.q});nyata.set(e.tgl,a)}}
+  return {hari,jauh,kurang,cek,total:rows.length,K,nyata};
+}
+const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal 7 hari</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
+function ketJumlah(e){const b=e.b;
+  if(e.q<=0)return '—';
+  return `<b>${esc(pecah(b,e.q))}</b>${e.nb?`<div class="mut">${e.nb} batch × ${esc(pecah(b,e.batch))}${e.bervariasi?' · batch bervariasi':''}</div>`:'<div class="mut">batch belum diketahui</div>'}`}
+function baris7(e,hariIni){
+  const b=e.b,tag=[];
+  if(e.lanj)tag.push('<span class="pill" style="background:#f6f1ea;border-style:dashed">Perkiraan lanjutan</span>');
+  if(e.kunci)tag.push('<span class="pill">🔒 Dikunci</span>');
+  if(e.luar)tag.push('<span class="pill" style="background:#fff4e5">Di luar kebiasaan</span>');
+  return `<tr${e.lanj?' style="opacity:.75"':''}><td>${e.lanj?'':'☐'}</td><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td>
+    <td class="num">${e.lanj?'<span class="mut">±'+esc(pecah(b,e.sisaPerk))+'</span>':esc(pecah(b,e.r.stok))}</td>
+    <td class="num">${e.lanj?'—':'<b>'+fmtSisa(e.r.aman)+'</b>'}</td>
+    <td>${e.lanj?'':e.telat?'<b class="red">Segera / terlambat</b><div class="mut">paling lambat '+(e.batas<hariIni?'sudah lewat':e.batas)+'</div>':(e.batas===e.tgl?e.batas:e.batas+'<div class="mut">dimajukan</div>')}</td>
+    <td class="num">${ketJumlah(e)}</td><td>${tag.join(' ')}</td>
+    <td class="noprint">${e.lanj?'':`<button type="button" data-prod="${b.id}" data-q="${e.q}">Catat hasil produksi</button> <button type="button" data-pindah="${b.id}" data-tgl="${e.tgl}">Pindahkan</button>${e.kunci?` <button type="button" data-lepas="${b.id}">Lepas kunci</button>`:''}`}</td></tr>`;
 }
 function halProduksi(m){
-  const hp=hariProduksi(),J=jadwalProduksi();
-  const nTelat=J.hari.reduce((a,h)=>a+h.rows.filter(r=>r.telat).length,0),nJadwal=J.hari.reduce((a,h)=>a+h.rows.length,0);
+  const hp=hariProduksi(),J=jadwalProduksi(),hariIni=today(),K=J.K;
+  const tampil=J.hari.slice(0,7).map(h=>({...h,rows:h.rows.filter(r=>prLanj||!r.lanj)}));
+  const nPasti=tampil.reduce((a,h)=>a+h.rows.filter(r=>!r.lanj).length,0),nTelat=tampil.reduce((a,h)=>a+h.rows.filter(r=>r.telat&&!r.lanj).length,0);
   m.innerHTML=`${judul('Jadwal Produksi','Kapan barang setengah jadi harus diproduksi supaya stok tidak turun ke batas aman')}
-  <div class="card noprint"><div class="row" style="align-items:center;gap:6px 14px"><b>Hari produksi:</b>${NAMA_HARI.map((n,i)=>[n,i]).slice(1).concat([[NAMA_HARI[0],0]]).map(([n,i])=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-hp="${i}" ${hp.includes(i)?'checked':''} style="width:16px;height:16px;flex:none"> ${n}</label>`).join('')}
-   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Waktu tunggu produksi (hari)<input type="number" min="0" step="1" id="leadP" value="${leadHari()}" style="width:70px"></label></div>
-   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Sekali produksi menutup (hari)<input type="number" min="1" step="1" id="cakP" value="${cakupanHari()}" style="width:70px"></label><button type="button" id="aturPr">⚙ Atur barang produksi</button><p class="mut" style="margin:6px 0 0;flex-basis:100%">Waktu tunggu yang sama dipakai di Analisis Barang › Perkiraan sisa hari. Barang yang dijadwalkan: tipe Setengah Jadi, atau yang diatur "Diproduksi sendiri = Ya" di Master Barang.</p></div>
-  ${tabPr()}${prTab==='kalender'?kalenderHtml(J):`${lapTiles([['Barang dijadwalkan (7 hari)',String(nJadwal)],['Terlambat / produksi segera',String(nTelat),'stok sudah di batas aman'],['Lebih dari 7 hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
-  ${J.hari.map(h=>`<div class="card"${h.rows.length?'':' style="padding:10px 16px"'}><h3${h.rows.length?'':' style="margin:0;font-size:14px"'}>${NAMA_HARI[dow(h.d)]}, ${h.d}${h.d===today()?' <span class="pill">Hari ini</span>':''}${h.libur?' <span class="mut">· libur produksi</span>':''}</h3>
-    ${h.rows.length?`<table class="lt"><thead><tr><th style="width:26px"></th><th>Barang</th><th class="r">Stok</th><th class="r">Hari aman</th><th>Batas produksi</th><th class="r">Jumlah saran</th><th class="noprint"></th></tr></thead><tbody>${h.rows.map(r=>`<tr class="${r.telat?'':''}"><td>☐</td><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}${r.n<4?' · perkiraan kurang pasti':''}</div></td><td class="num">${esc(pecah(r.b,r.stok))}</td><td class="num"><b>${fmtSisa(r.aman)}</b></td>
-      <td>${r.telat?'<b class="red">Segera / terlambat</b><div class="mut">batas '+r.batas+'</div>':r.batas===r.tgl?r.batas:r.batas+'<div class="mut">dimajukan ke hari produksi</div>'}</td><td class="num"><b>${r.saran>0?esc(pecah(r.b,r.saran)):'—'}</b></td>
-      <td class="noprint"><button type="button" data-prod="${r.b.id}" data-q="${r.saran}">Catat hasil produksi</button></td></tr>`).join('')}</tbody></table>`:''}</div>`).join('')}
-  ${J.jauh.length?`<div class="card"><h3>Jadwal setelah 7 hari</h3>${tabel(['Barang','Hari aman','Jadwal produksi'],J.jauh.sort((a,c)=>a.tgl.localeCompare(c.tgl)).map(r=>`<tr><td>${esc(r.b.nama)}</td><td class="num">${fmtSisa(r.aman)}</td><td>${r.tgl}</td></tr>`))}</div>`:''}
+  <div class="card noprint"><div class="row" style="align-items:center;gap:6px 14px"><b>Hari produksi:</b>${[1,2,3,4,5,6,0].map(i=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-hp="${i}" ${hp.includes(i)?'checked':''} style="width:16px;height:16px;flex:none"> ${NAMA_HARI[i]}</label>`).join('')}</div>
+   <div class="row" style="align-items:center;gap:6px 14px;margin-top:8px">
+   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Waktu tunggu produksi (hari)<input type="number" min="0" step="1" id="leadP" value="${leadHari()}" style="width:70px"></label>
+   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Sekali produksi menutup (hari)<input type="number" min="1" step="1" id="cakP" value="${cakupanHari()}" style="width:70px"></label>
+   <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Maks jenis produk per hari<input type="number" min="0" step="1" id="kapP" value="${K}" style="width:70px"></label>
+   <label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="lanjP" ${prLanj?'checked':''} style="width:16px;height:16px;flex:none"> Tampilkan perkiraan lanjutan</label>
+   <button type="button" id="aturPr">⚙ Atur barang produksi</button></div>
+   <p class="mut" style="margin:6px 0 0">Maks jenis produk per hari: 0 = tanpa batas. Waktu tunggu sama dengan di Analisis Barang › Perkiraan sisa hari. Pengaturan ini tersimpan di perangkat ini.</p></div>
+  ${tabPr()}${prTab==='kalender'?kalenderHtml(J):`${lapTiles([['Barang dijadwalkan (7 hari)',String(nPasti),'tidak termasuk perkiraan lanjutan'],['Segera / terlambat',String(nTelat),'stok sudah di batas aman'],['Lebih dari '+HORIZON+' hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
+  ${tampil.map(h=>{const sdh=(J.nyata.get(h.d)||[]).filter(x=>h.d<=hariIni);return `<div class="card"${h.rows.length||sdh.length?'':' style="padding:10px 16px"'}><h3${h.rows.length||sdh.length?'':' style="margin:0;font-size:14px"'}>${NAMA_HARI[dow(h.d)]}, ${h.d}${h.d===hariIni?' <span class="pill">Hari ini</span>':''}${h.libur?' <span class="mut">· libur produksi</span>':''} <span class="mut">${h.rows.length?'· '+h.rows.length+' jenis'+(K>0?' dari maks '+K:''):''}</span></h3>
+    ${sdh.length&&h.d===hariIni?`<p class="mut" style="margin:4px 0">✔ Sudah diproduksi hari ini: ${sdh.map(x=>esc(x.b.nama)+' ('+esc(pecah(x.b,x.q))+')').join(', ')}</p>`:''}
+    ${h.rows.length?`<table class="lt"><thead><tr><th style="width:26px"></th><th>Barang</th><th class="r">Stok</th><th class="r">Hari aman</th><th>Paling lambat</th><th class="r">Jumlah saran</th><th>Catatan</th><th class="noprint"></th></tr></thead><tbody>${h.rows.map(e=>baris7(e,hariIni)).join('')}</tbody></table>`:''}</div>`}).join('')}
+  ${J.jauh.length?`<div class="card"><h3>Jadwal setelah ${HORIZON} hari</h3>${tabel(['Barang','Hari aman','Perkiraan jadwal'],J.jauh.sort((a,c)=>a.tgl.localeCompare(c.tgl)).map(r=>`<tr><td>${esc(r.b.nama)}</td><td class="num">${fmtSisa(r.aman)}</td><td>${r.tgl}</td></tr>`))}</div>`:''}
   ${J.kurang.length||J.cek.length?`<div class="card"><details${J.cek.length?' open':''}><summary style="cursor:pointer"><b>Belum bisa dijadwalkan (${J.kurang.length+J.cek.length} barang)</b></summary>${tabel(['Barang','Stok','Alasan'],[...J.cek.map(r=>[r,'Stok minus, periksa dulu (opname atau koreksi saldo minus)']),...J.kurang.map(r=>[r,r.n===0?'Belum ada riwayat pengeluaran':'Riwayat pengeluaran masih sedikit (kurang dari 3 kali)'])].map(([r,a])=>`<tr><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${esc(r.stok<0?'−'+pecah(r.b,-r.stok):pecah(r.b,r.stok))}</td><td>${a}</td></tr>`))}</details></div>`:''}
   <div class="row noprint"><button onclick="print()">🖨 Cetak jadwal</button></div>
-  <p class="mut">Batas produksi = hari ini + (hari aman − waktu tunggu). Bila batas jatuh pada hari libur produksi, jadwal dimajukan ke hari produksi sebelumnya. Jumlah saran = kebutuhan untuk "sekali produksi menutup" N hari (atau sampai hari produksi berikutnya bila lebih lama) ditambah waktu tunggu + buffer − perkiraan stok saat produksi; hanya patokan.</p>`}`;
+  <p class="mut">Paling lambat = hari ini + (hari aman − waktu tunggu): hari terakhir produksi masih bisa dimulai sebelum stok menyentuh batas aman. Barang diurutkan dari yang paling mendesak; bila hari itu sudah penuh, digeser ke hari produksi sebelumnya yang masih longgar, dengan hari biasa tim didahulukan. Jumlah saran = kebutuhan untuk menutup N hari + waktu tunggu + buffer, dibulatkan ke atas ke kelipatan batch yang biasa dihasilkan (dari riwayat Production House). "Perkiraan lanjutan" mengandaikan produksi sebelumnya terlaksana sesuai saran, dan dihitung ulang setiap ada transaksi.</p>`}`;
   $$('[data-pt]').forEach(b=>b.onclick=()=>{prTab=b.dataset.pt;render()});
   $$('[data-kb]').forEach(b=>b.onclick=()=>{kalBulan=geserBulan(kalBulan,+b.dataset.kb);render()});
   $('#aturPr').onclick=aturProduksiPopup;
+  $('#lanjP').onchange=e=>{prLanj=e.target.checked;render()};
   $('#cakP').onchange=e=>{store.set('wms_cakupan',Math.max(1,+e.target.value||1));render()};
+  $('#kapP').onchange=e=>{store.set('wms_kap',Math.max(0,Math.floor(+e.target.value||0)));render()};
   $$('[data-hp]').forEach(c=>c.onchange=()=>{store.set('wms_hariprod',$$('[data-hp]:checked').map(x=>+x.dataset.hp));render()});
   $('#leadP').onchange=e=>{store.set('wms_lead',Math.max(0,+e.target.value||0));render()};
+  $$('[data-lepas]').forEach(bt=>bt.onclick=()=>{const p=pinProduksi();delete p[bt.dataset.lepas];store.set('wms_pin',p);render()});
+  $$('[data-pindah]').forEach(bt=>bt.onclick=()=>{const b=B(bt.dataset.pindah);
+    const o=popup('Pindahkan jadwal: '+b.nama,`<p class="sub">Pilih tanggal produksi sendiri. Tanggal ini dikunci dan barang lain menyesuaikan. Bila lewat dari "paling lambat", barang ditandai terlambat.</p><label>Tanggal produksi<input type="date" id="pdTgl" min="${hariIni}" value="${bt.dataset.tgl}"></label>`,'<button type="button" class="p" id="pdOk">Kunci tanggal ini</button>');
+    o.querySelector('#pdOk').onclick=()=>{const v=o.querySelector('#pdTgl').value;if(!v||v<hariIni)return toast('Pilih tanggal hari ini atau sesudahnya',true);const p=pinProduksi();p[b.id]=v;store.set('wms_pin',p);o.remove();render()}});
   $$('[data-prod]').forEach(bt=>bt.onclick=()=>{const b=B(bt.dataset.prod),ph=sumberAktif('PH'),qn=+bt.dataset.q;
     draft={id:uid(),tanggal:today(),asal:'PH',sumber_id:ph.length===1?ph[0].id:'',divisi_id:'',penerima:'',no_nota:'',catatan:'Hasil produksi (dari Jadwal Produksi)',jam:nowJam(),jamManual:false,items:[{...barisBaru(b.id),satuan:b.satuan_dasar,qty:qn>0?String(qn):''}]};
     page='masuk';render();scrollTo(0,0)});
 }
-
-let prTab='jadwal',kalBulan=today().slice(0,7);
-const geserBulan=(ym,n)=>{const d=new Date(ym+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
-const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal 7 hari</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
 function kalenderHtml(J){
-  const ym=kalBulan,mulai=ym+'-01',pertama=dow(mulai),kosongAwal=(pertama+6)%7,hrIni=today(),hp=hariProduksi();
-  const jml=new Date(+ym.slice(0,4),+ym.slice(5,7),0).getDate(),per=new Map();
-  J.semua.forEach(r=>r.proy.forEach(d=>{if(d.startsWith(ym)){const a=per.get(d)||[];a.push(r);per.set(d,a)}}));
-  const bln=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'][+ym.slice(5,7)-1]+' '+ym.slice(0,4);
+  const ym=kalBulan,pertama=dow(ym+'-01'),kosongAwal=(pertama+6)%7,hrIni=today(),hp=hariProduksi();
+  const jml=new Date(+ym.slice(0,4),+ym.slice(5,7),0).getDate(),bln=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'][+ym.slice(5,7)-1]+' '+ym.slice(0,4);
+  const rencana=new Map();J.hari.forEach(h=>h.rows.forEach(e=>{if(!prLanj&&e.lanj)return;const a=rencana.get(h.d)||[];a.push(e);rencana.set(h.d,a)}));
+  const batasMin=geserBulan(hrIni.slice(0,7),-6),batasMax=geserBulan(geser(hrIni,HORIZON-1).slice(0,7),0);
   const sel=[];for(let i=0;i<kosongAwal;i++)sel.push('<div class="kc kk"></div>');
-  for(let n=1;n<=jml;n++){const tg=ym+'-'+String(n).padStart(2,'0'),a=(per.get(tg)||[]).sort((x,y)=>(y.telat-x.telat)||x.b.nama.localeCompare(y.b.nama)),libur=!hp.includes(dow(tg)),lalu=tg<hrIni;
-    sel.push(`<div class="kc${tg===hrIni?' kini':''}${libur?' kl':''}${lalu?' kp':''}"><div class="kn">${n}</div>${a.map(r=>`<div class="kb${r.telat&&tg===r.tgl?' kt':''}">${esc(r.b.nama)}</div>`).join('')}</div>`)}
-  return `<div class="card"><div class="row noprint" style="align-items:center;justify-content:space-between;margin-bottom:8px"><button type="button" data-kb="-1" ${ym<=hrIni.slice(0,7)?'disabled':''}>‹ Sebelumnya</button><h3 style="margin:0">Kalender produksi · ${bln}</h3><button type="button" data-kb="1" ${ym>=geserBulan(hrIni.slice(0,7),3)?'disabled':''}>Berikutnya ›</button></div>
+  for(let n=1;n<=jml;n++){const tg=ym+'-'+String(n).padStart(2,'0'),libur=!hp.includes(dow(tg)),lalu=tg<hrIni;
+    const sdh=tg<=hrIni?(J.nyata.get(tg)||[]).sort((a,c)=>a.b.nama.localeCompare(c.b.nama)):[],rc=tg>=hrIni?(rencana.get(tg)||[]).slice().sort((a,c)=>(c.telat-a.telat)||(a.lanj-c.lanj)||a.b.nama.localeCompare(c.b.nama)):[];
+    sel.push(`<div class="kc${tg===hrIni?' kini':''}${libur?' kl':''}"><div class="kn">${n}</div>${sdh.map(x=>`<div class="kb kd" title="Sudah diproduksi: ${esc(pecah(x.b,x.q))}">✔ ${esc(x.b.nama)}</div>`).join('')}${rc.map(e=>`<div class="kb${e.lanj?' kj':''}${e.telat?' kt':''}" title="${e.lanj?'Perkiraan lanjutan · ':''}${esc(pecah(e.b,e.q))}">${esc(e.b.nama)}</div>`).join('')}</div>`)}
+  return `<div class="card"><div class="row noprint" style="align-items:center;justify-content:space-between;margin-bottom:8px"><button type="button" data-kb="-1" ${ym<=batasMin?'disabled':''}>‹ Sebelumnya</button><h3 style="margin:0">Kalender produksi · ${bln}</h3><button type="button" data-kb="1" ${ym>=batasMax?'disabled':''}>Berikutnya ›</button></div>
   <h3 class="onlyprint" style="margin:0 0 8px">Kalender produksi · ${bln}</h3>
   <div class="kal">${['Sen','Sel','Rab','Kam','Jum','Sab','Min'].map(x=>`<div class="kh">${x}</div>`).join('')}${sel.join('')}</div>
-  <p class="mut" style="margin:8px 0 0">Hari pertama dihitung dari stok sekarang. Produksi berulang setelahnya adalah perkiraan dengan pola pemakaian yang sama, jadi makin jauh makin kurang pasti. Warna merah = produksi segera/terlambat. Tanggal yang sudah lewat dikosongkan.</p></div>`;
+  <p class="mut" style="margin:8px 0 0">✔ hijau = sudah diproduksi (dari Barang Masuk Production House). Warna cokelat = rencana dari stok hari ini. Garis putus-putus pucat = perkiraan lanjutan (jika produksi sebelumnya terlaksana). Merah = segera/terlambat. Arahkan kursor ke nama untuk melihat jumlah.</p></div>`;
 }
 function aturProduksiPopup(){
   const asal=new Map(D.barang.filter(b=>b.aktif).map(b=>[b.id,produksiSendiri(b)])),pilih=new Set([...asal].filter(([,v])=>v).map(([k])=>k));
