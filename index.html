@@ -1390,7 +1390,8 @@ const produksiSendiri=b=>b.diproduksi==null?b.jenis==='Setengah Jadi':!!b.diprod
 const hariProduksi=()=>{const v=store.get('wms_hariprod');const a=Array.isArray(v)?v.filter(x=>x>=0&&x<=6):[1,2,3,4,5,6];return a.length?a:[0,1,2,3,4,5,6]};
 const cakupanHari=()=>{const v=store.get('wms_cakupan');return v==null||isNaN(+v)?3:Math.max(1,+v)};
 const dow=tgl=>new Date(tgl+'T00:00:00').getDay();
-let prTab='jadwal',kalBulan=today().slice(0,7);const prLanj=true;
+let prTab='jadwal',kalBulan=today().slice(0,7),prDari='',prSampai='';const prLanj=true;
+const prRentang=()=>{const t=today(),mx=geser(t,HORIZON-1);let a=prDari||t,b=prSampai||geser(t,6);if(a<t)a=t;if(a>mx)a=mx;if(b>mx)b=mx;if(b<a)b=a;return [a,b]};
 const HORIZON=28;
 const geserBulan=(ym,n)=>{const d=new Date(ym+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7)};
 const kapasitasHari=()=>{const v=store.get('wms_kap');return v==null||isNaN(+v)?6:Math.max(0,Math.floor(+v))};
@@ -1453,7 +1454,7 @@ function jadwalProduksi(){
   const hari=[];for(let i=0;i<HORIZON;i++){const d=geser(hariIni,i);hari.push({d,libur:!isProd(d),rows:(slots.get(d)||[]).sort((a,c)=>(c.telat-a.telat)||(a.lanj-c.lanj)||(a.r.aman-c.r.aman))})}
   return {hari,jauh,kurang,cek,total:rows.length,K,nyata};
 }
-const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal 7 hari</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
+const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
 function ketJumlah(e){const b=e.b;
   if(e.q<=0)return '—';
   return `<b>${esc(pecah(b,e.q))}</b>${e.nb?`<div class="mut">${e.nb} batch × ${esc(pecah(b,e.batch))}${e.bervariasi?' · batch bervariasi':''}</div>`:'<div class="mut">batch belum diketahui</div>'}`}
@@ -1473,7 +1474,8 @@ function baris7(e,hariIni){
 }
 function halProduksi(m){
   const hp=hariProduksi(),J=jadwalProduksi(),hariIni=today(),K=J.K;J_NYATA=J.nyata;
-  const tampil=J.hari.slice(0,7).map(h=>({...h,rows:h.rows.filter(r=>prLanj||!r.lanj)}));
+  const [rA,rB]=prRentang(),nHari=hariSel(rA,rB)+1;
+  const tampil=J.hari.filter(h=>h.d>=rA&&h.d<=rB).map(h=>({...h,rows:h.rows.filter(r=>prLanj||!r.lanj)}));
   const nPasti=tampil.reduce((a,h)=>a+h.rows.filter(r=>!r.lanj).length,0),nTelat=tampil.reduce((a,h)=>a+h.rows.filter(r=>r.telat&&!r.lanj).length,0);
   m.innerHTML=`${judul('Jadwal Produksi','Kapan barang setengah jadi harus diproduksi supaya stok tidak turun ke batas aman')}
   <div class="card noprint"><div class="row" style="align-items:center;gap:6px 14px"><b>Hari produksi:</b>${[1,2,3,4,5,6,0].map(i=>`<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-hp="${i}" ${hp.includes(i)?'checked':''} style="width:16px;height:16px;flex:none"> ${NAMA_HARI[i]}</label>`).join('')}</div>
@@ -1483,7 +1485,8 @@ function halProduksi(m){
    <label style="display:inline-flex;gap:6px;align-items:center;margin:0">Maks jenis produk per hari<input type="number" min="0" step="1" id="kapP" value="${K}" style="width:70px"></label>
    <button type="button" id="aturPr">⚙ Atur barang produksi</button></div>
    <p class="mut" style="margin:6px 0 0">Maks jenis produk per hari: 0 = tanpa batas. Waktu tunggu sama dengan di Analisis Barang › Perkiraan sisa hari. Pengaturan ini tersimpan di perangkat ini.</p></div>
-  ${tabPr()}<div class="pjp"><div class="onlyprint pjk"><b>${esc(NAMA_USAHA)}</b> · Jadwal Produksi · dicetak ${tglId(hariIni)}</div>${prTab==='kalender'?kalenderHtml(J):`${lapTiles([['Barang dijadwalkan (7 hari)',String(nPasti),'tidak termasuk perkiraan lanjutan'],['Segera / terlambat',String(nTelat),'stok sudah di batas aman'],['Lebih dari '+HORIZON+' hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
+  ${tabPr()}<div class="pjp"><div class="onlyprint pjk"><b>${esc(NAMA_USAHA)}</b> · Jadwal Produksi${prTab==='kalender'?'':' · '+tglId(rA)+' s/d '+tglId(rB)} · dicetak ${tglId(hariIni)}</div>${prTab==='kalender'?kalenderHtml(J):`<div class="row noprint" style="align-items:center;gap:6px 12px;margin:0 0 10px"><label style="display:inline-flex;gap:6px;align-items:center;margin:0">Dari<input type="date" id="prA" min="${hariIni}" max="${geser(hariIni,HORIZON-1)}" value="${rA}"></label><label style="display:inline-flex;gap:6px;align-items:center;margin:0">Sampai<input type="date" id="prB" min="${hariIni}" max="${geser(hariIni,HORIZON-1)}" value="${rB}"></label><button type="button" data-pr="7">7 hari ke depan</button><button type="button" data-pr="14">14 hari</button><button type="button" data-pr="28">${HORIZON} hari</button><span class="mut">${nHari} hari ditampilkan (maks ${HORIZON} hari dari hari ini)</span></div>
+  ${lapTiles([['Barang dijadwalkan ('+nHari+' hari)',String(nPasti),'tidak termasuk perkiraan lanjutan'],['Segera / terlambat',String(nTelat),'stok sudah di batas aman'],['Lebih dari '+HORIZON+' hari',String(J.jauh.length),'belum perlu'],['Data kurang',String(J.kurang.length+J.cek.length),'belum bisa dijadwalkan']])}
   ${tampil.map(h=>{const sdh=(J.nyata.get(h.d)||[]).filter(x=>h.d<=hariIni);return `<div class="card"${h.rows.length||sdh.length?'':' style="padding:10px 16px"'}><h3${h.rows.length||sdh.length?'':' style="margin:0;font-size:14px"'}>${NAMA_HARI[dow(h.d)]}, ${h.d}${h.d===hariIni?' <span class="pill">Hari ini</span>':''}${h.libur?' <span class="mut">· libur produksi</span>':''} <span class="mut">${(()=>{const n=h.rows.filter(r=>!r.lanj||true).length+(h.d===hariIni?sdh.length:0);return n?'· '+n+' jenis'+(K>0?' dari maks '+K+(n>K?' (terlampaui)':''):''):''})()}</span></h3>
     ${sdh.length&&h.d===hariIni?`<p style="margin:4px 0;color:#2e7d32"><b>✔ Sudah diproduksi (${sdh.length}):</b> ${sdh.map(x=>esc(x.b.nama)+' ('+esc(pecah(x.b,x.q))+')').join(', ')}</p>${h.rows.length?'<div class="mut" style="margin:6px 0 2px"><b>Belum ('+h.rows.length+')</b></div>':''}`:''}
     ${h.rows.length?`<table class="lt"><thead><tr><th style="width:26px"></th><th>Barang</th><th class="r">Stok</th><th class="r">Hari aman</th><th>Paling lambat</th><th class="r">Jumlah saran</th><th>Catatan</th><th class="noprint"></th></tr></thead><tbody>${h.rows.map(e=>baris7(e,hariIni)).join('')}</tbody></table>`:''}</div>`}).join('')}
@@ -1491,6 +1494,7 @@ function halProduksi(m){
   ${J.kurang.length||J.cek.length?`<div class="card"><details${J.cek.length?' open':''}><summary style="cursor:pointer"><b>Belum bisa dijadwalkan (${J.kurang.length+J.cek.length} barang)</b></summary>${tabel(['Barang','Stok','Alasan'],[...J.cek.map(r=>[r,'Stok minus, periksa dulu (opname atau koreksi saldo minus)']),...J.kurang.map(r=>[r,r.n===0?'Belum ada riwayat pengeluaran':'Riwayat pengeluaran masih sedikit (kurang dari 3 kali)'])].map(([r,a])=>`<tr><td>${esc(r.b.nama)}<div class="mut">${esc(r.b.kode)}</div></td><td>${esc(r.stok<0?'−'+pecah(r.b,-r.stok):pecah(r.b,r.stok))}</td><td>${a}</td></tr>`))}</details></div>`:''}
   <div class="row noprint"><button onclick="print()">🖨 Cetak jadwal</button></div>
   <p class="mut">Paling lambat = hari ini + (hari aman − waktu tunggu): hari terakhir produksi masih bisa dimulai sebelum stok menyentuh batas aman. Barang diurutkan dari yang paling mendesak; bila hari itu sudah penuh, digeser ke hari produksi sebelumnya yang masih longgar, dengan hari biasa tim didahulukan. Jumlah saran = kebutuhan untuk menutup N hari + waktu tunggu + buffer, dibulatkan ke atas ke kelipatan batch yang biasa dihasilkan (dari riwayat Production House). "Perkiraan lanjutan" mengandaikan produksi sebelumnya terlaksana sesuai saran, dan dihitung ulang setiap ada transaksi.</p>`}</div>`;
+  if($('#prA')){$('#prA').onchange=e=>{prDari=e.target.value;render()};$('#prB').onchange=e=>{prSampai=e.target.value;render()};$$('[data-pr]').forEach(b=>b.onclick=()=>{prDari='';prSampai=geser(hariIni,+b.dataset.pr-1);render()})}
   $$('[data-pt]').forEach(b=>b.onclick=()=>{prTab=b.dataset.pt;render()});
   $$('[data-kb]').forEach(b=>b.onclick=()=>{kalBulan=geserBulan(kalBulan,+b.dataset.kb);render()});
   $$('[data-kt]').forEach(c=>c.onclick=()=>{const tg=c.dataset.kt,sdh=tg<=hariIni?(J.nyata.get(tg)||[]):[],h=J.hari.find(x=>x.d===tg),rc=tg>=hariIni&&h?h.rows:[];if(!sdh.length&&!rc.length)return;
