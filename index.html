@@ -1177,9 +1177,14 @@ function halStok(m){
   <div class="row"><button id="csv">Unduh Excel (CSV)</button><button onclick="print()">Cetak</button></div></div>`;
   const list=()=>saringBarang(D.barang.filter(b=>b.aktif||stok(b.id)),fStok);
   pasangFilterBarang(fStok,()=>{const l=list();$('#jml').textContent=l.length+' barang';
-    $('#hasil').innerHTML=tabelU(['SKU','Nama Item','Kategori','Stok (satuan terkecil)','Stok (satuan tampil)'],l.map(b=>{const t=stok(b.id),x=tampilSat(b,t),k=b.stok_min&&t<=b.stok_min?'red':'';return `<tr><td>${esc(b.kode)}</td><td>${esc(b.nama)}</td><td>${esc(b.kategori||'')}</td><td class="num ${k}" data-v="${t}">${fmt(t)} ${esc(b.satuan_dasar)}</td><td class="num ${k}" data-v="${x?x.v:''}">${x?fmt(x.v)+' '+esc(x.s):'-'}</td></tr>`.replace('<tr>',`<tr class="klik" data-rb="${b.id}" title="Klik untuk melihat riwayat transaksi">`)}));
+    const m0=today().slice(0,8)+'01',mm={},kk={};
+    for(const t of D.trx){if(t.batal||t.tanggal<m0||(t.jenis!=='masuk'&&t.jenis!=='keluar'))continue;const T=t.jenis==='masuk'?mm:kk;for(const i of t.items)T[i.barang_id]=r3((T[i.barang_id]||0)+Math.abs(i.delta))}
+    const dua=(b,n,k)=>{const a=fmt(n)+' '+esc(b.satuan_dasar),c=b.satuan.some(s=>s.isi>1)?(n<0?'-':'')+esc(pecah(b,n)):'';return `<div class="${k||''}">${a}</div>`+(c&&c!==a?`<div class="muted" style="font-size:.85em">${c}</div>`:'')};
+    $('#hasil').innerHTML=tabelU(['SKU','Nama Item','Kategori','Stok Awal Bulan','Total Masuk (bulan ini)','Total Keluar (bulan ini)','Stok Sekarang'],l.map(b=>{const t=stok(b.id),k=b.stok_min&&t<=b.stok_min?'red':'',ma=mm[b.id]||0,ke=kk[b.id]||0,aw=stok(b.id,null,D,m0);return `<tr class="klik" data-rb="${b.id}" title="Klik untuk melihat riwayat transaksi"><td>${esc(b.kode)}</td><td>${esc(b.nama)}</td><td>${esc(b.kategori||'')}</td><td class="num" data-v="${aw}">${dua(b,aw)}</td><td class="num" data-v="${ma}">${ma?dua(b,ma):'-'}</td><td class="num" data-v="${ke}">${ke?dua(b,ke):'-'}</td><td class="num" data-v="${t}">${dua(b,t,k)}</td></tr>`}));
     $$('#hasil tr[data-rb]').forEach(r=>r.onclick=()=>riwayatBarang(r.dataset.rb))});
-  $('#csv').onclick=()=>csv(`stok_${today()}.csv`,[['SKU','Nama Item','Kategori','Stok','Satuan terkecil','Stok (satuan tampil)','Satuan tampil'],...list().map(b=>{const t=stok(b.id),x=tampilSat(b,t);return [b.kode,b.nama,b.kategori||'',t,b.satuan_dasar,x?x.v:'',x?x.s:'']})]);
+  $('#csv').onclick=()=>{const m0=today().slice(0,8)+'01',mm={},kk={};
+    for(const t of D.trx){if(t.batal||t.tanggal<m0||(t.jenis!=='masuk'&&t.jenis!=='keluar'))continue;const T=t.jenis==='masuk'?mm:kk;for(const i of t.items)T[i.barang_id]=r3((T[i.barang_id]||0)+Math.abs(i.delta))}
+    csv(`stok_${today()}.csv`,[['SKU','Nama Item','Kategori','Stok Awal Bulan','Stok (satuan terkecil)','Stok (campuran)','Satuan terkecil','Total Masuk bulan ini','Total Keluar bulan ini'],...list().map(b=>{const t=stok(b.id);return [b.kode,b.nama,b.kategori||'',stok(b.id,null,D,m0),t,pecah(b,t),b.satuan_dasar,mm[b.id]||0,kk[b.id]||0]})])};
 }
 
 
