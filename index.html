@@ -1397,7 +1397,10 @@ const geserBulan=(ym,n)=>{const d=new Date(ym+'-01T00:00:00Z');d.setUTCMonth(d.g
 const kapasitasHari=()=>{const v=store.get('wms_kap');return v==null||isNaN(+v)?6:Math.max(0,Math.floor(+v))};
 const pinProduksi=()=>{const v=store.get('wms_pin');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}};
 const median=a=>{const s=[...a].sort((x,y)=>x-y),n=s.length;return n?(n%2?s[(n-1)/2]:(s[n/2-1]+s[n/2])/2):0};
-const bulatSaran=q=>q>0?(q>=10?Math.ceil(q):Math.ceil(q*10)/10):0;
+const SAT_UKUR=['g','gr','gram','kg','mg','ml','l','lt','liter','ltr','cc'];
+const satuanHitung=b=>!SAT_UKUR.includes(String(b.satuan_dasar||'').trim().toLowerCase()); /* barang yang dihitung utuh (tusuk, porsi, bks, pcs): tanpa koma */
+const bulatSaran=(q,b)=>q>0?(b&&satuanHitung(b)?Math.max(1,Math.ceil(q-1e-9)):(q>=10?Math.ceil(q):Math.ceil(q*10)/10)):0;
+const bulatTampil=(b,n)=>satuanHitung(b)?Math.round(n):n;
 function riwayatProduksi(){
   /* Barang Masuk dari Production House: per barang -> {ev:[{tgl,q}], batch, bervariasi, pref:Set(hari)} */
   const ph=new Set(D.sumber.filter(x=>x.tipe==='PH').map(x=>x.id)),mulai=geser(today(),-83),per=new Map();
@@ -1423,7 +1426,7 @@ function jadwalProduksi(){
     lay.push({r,h:rw.get(r.b.id)||{ev:[],batch:null,bervariasi:false,pref:new Set(),n:0},s:r.stok,tRef:hariIni,gen:1,lo:hariIni,selesai:false})}
   const deadline=x=>{const sisa=(x.s-x.r.buffer)/x.r.laju-lead;return geser(x.tRef,Math.floor(sisa))};
   const hitungQ=(x,t)=>{const st=Math.max(0,x.s-x.r.laju*hariSel(x.tRef,t));let q=x.r.laju*(C+lead)+x.r.buffer-st;if(q<=0)q=x.r.laju*C;
-    let nb=null;if(x.h.batch>0){nb=Math.max(1,Math.ceil(q/x.h.batch-1e-9));q=r3(nb*x.h.batch)}else q=bulatSaran(q);return {q,nb,st}};
+    let nb=null;if(x.h.batch>0){nb=Math.max(1,Math.ceil(q/x.h.batch-1e-9));q=r3(nb*x.h.batch);if(satuanHitung(x.r.b))q=Math.ceil(q-1e-9)}else q=bulatSaran(q,x.r.b);return {q,nb,st}};
   for(let gen=1;gen<=10;gen++){
     const aktif=lay.filter(x=>!x.selesai&&x.gen===gen).map(x=>({x,D:deadline(x)})).sort((a,c)=>a.D.localeCompare(c.D)||a.x.r.aman-c.x.r.aman);
     if(!aktif.length)break;
@@ -1457,7 +1460,7 @@ function jadwalProduksi(){
 const tabPr=()=>`<div class="row noprint" style="margin:0 0 10px"><button class="${prTab==='jadwal'?'p':''}" data-pt="jadwal">Jadwal</button><button class="${prTab==='kalender'?'p':''}" data-pt="kalender">Kalender produksi</button></div>`;
 function ketJumlah(e){const b=e.b;
   if(e.q<=0)return '—';
-  return `<b>${esc(pecah(b,e.q))}</b>${e.nb?`<div class="mut">${e.nb} batch × ${esc(pecah(b,e.batch))}${e.bervariasi?' · batch bervariasi':''}</div>`:'<div class="mut">batch belum diketahui</div>'}`}
+  return `<b>${esc(pecah(b,e.q))}</b>${e.nb?`<div class="mut">${e.nb} batch × ${esc(pecah(b,bulatTampil(b,e.batch)))}${e.bervariasi?' · batch bervariasi':''}</div>`:'<div class="mut">batch belum diketahui</div>'}`}
 let J_NYATA=new Map();
 function baris7(e,hariIni){
   const b=e.b,tag=[];
@@ -1466,7 +1469,7 @@ function baris7(e,hariIni){
   if(!e.lanj&&(J_NYATA.get(hariIni)||[]).some(x=>x.b.id===b.id))tag.push('<span class="pill" style="background:#fdeceb">Masih kurang</span>');
   if(e.luar)tag.push('<span class="pill" style="background:#fff4e5">Di luar kebiasaan</span>');
   return `<tr${e.lanj?' style="opacity:.75"':''}><td>${e.lanj?'':'☐'}</td><td>${esc(b.nama)}<div class="mut">${esc(b.kode)}</div></td>
-    <td class="num">${e.lanj?'<span class="mut">±'+esc(pecah(b,e.sisaPerk))+'</span>':esc(pecah(b,e.r.stok))}</td>
+    <td class="num">${e.lanj?'<span class="mut">±'+esc(pecah(b,bulatTampil(b,e.sisaPerk)))+'</span>':esc(pecah(b,e.r.stok))}</td>
     <td class="num">${e.lanj?'—':'<b>'+fmtSisa(e.r.aman)+'</b>'}</td>
     <td>${e.lanj?'':e.telat?'<b class="red">Segera / terlambat</b><div class="mut">paling lambat '+(e.batas<hariIni?'sudah lewat':e.batas)+'</div>':(e.batas===e.tgl?e.batas:e.batas+'<div class="mut">dimajukan</div>')}</td>
     <td class="num">${ketJumlah(e)}</td><td>${tag.join(' ')}</td>
